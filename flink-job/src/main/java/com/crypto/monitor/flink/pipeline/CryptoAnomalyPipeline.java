@@ -1,0 +1,108 @@
+package com.crypto.monitor.flink.pipeline;
+
+import com.crypto.monitor.common.model.AggTradeEvent;
+import com.crypto.monitor.common.model.PipelineHealthEvent;
+import com.crypto.monitor.common.model.ThresholdAlert;
+import com.crypto.monitor.common.model.WindowMetric;
+import com.crypto.monitor.flink.alert.FixedPriceMoveAlertFunction;
+import com.crypto.monitor.flink.config.JobConfig;
+import com.crypto.monitor.flink.window.TradeWindowAggregateFunction;
+import com.crypto.monitor.flink.window.WindowMetricProcessFunction;
+import java.math.BigDecimal;
+import java.time.Duration;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
+import org.apache.flink.configuration.CheckpointingOptions;
+import org.apache.flink.configuration.Configuration;
+import org.apache.flink.configuration.ExternalizedCheckpointRetention;
+import org.apache.flink.configuration.PipelineOptions;
+import org.apache.flink.configuration.RestartStrategyOptions;
+import org.apache.flink.core.execution.CheckpointingMode;
+import org.apache.flink.streaming.api.datastream.DataStream;
+import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
+import org.apache.flink.streaming.api.windowing.assigners.SlidingEventTimeWindows;
+import org.apache.flink.util.OutputTag;
+
+/**
+ * Reusable Flink topology builder for Stage 2:
+ * sliding 1m/10s event-time windows, bounded {@code allowedLateness}, late-event side output,
+ * and fixed-threshold alert evaluation.
+ */
+public final class CryptoAnomalyPipeline {
+
+    public static final OutputTag<AggTradeEvent> LATE_TRADES_TAG =
+            new OutputTag<>("late-agg-trades", TypeInformation.of(AggTradeEvent.class)) {
+            };
+
+    private CryptoAnomalyPipeline() {
+    }
+
+    public record PipelineOutputs(
+            DataStream<WindowMetric> windowMetrics,
+            DataStream<AggTradeEvent> lateTrades,
+            DataStream<PipelineHealthEvent> lateHealthEvents,
+            DataStream<ThresholdAlert> alerts) {
+    }
+
+    public static void configureCheckpointing(Configuration flinkConfig, JobConfig jobConfig) {
+        flinkConfig.set(PipelineOptions.GENERIC_TYPES, false);
+
+        if (jobConfig.checkpointIntervalMs() > 0) {
+            flinkConfig.set(
+                    CheckpointingOptions.CHECKPOINTING_INTERVAL,
+                    Duration.ofMillis(jobConfig.checkpointIntervalMs()));
+            flinkConfig.set(
+                    CheckpointingOptions.CHECKPOINTING_CONSISTENCY_MODE,
+                    CheckpointingMode.AT_LEAST_ONCE);
+            flinkConfig.set(
+                    CheckpointingOptions.CHECKPOINTS_DIRECTORY,
+                    jobConfig.checkpointDir());
+            flinkConfig.set(
+                    CheckpointingOptions.MIN_PAUSE_BETWEEN_CHECKPOINTS,
+                    Duration.ofMillis(jobConfig.checkpointMinPauseMs()));
+            flinkConfig.set(
+                    CheckpointingOptions.CHECKPOINTING_TIMEOUT,
+                    Duration.ofMillis(jobConfig.checkpointTimeoutMs()));
+            flinkConfig.set(
+                    CheckpointingOptions.EXTERNALIZED_CHECKPOINT_RETENTION,
+                    ExternalizedCheckpointRetention.RETAIN_ON_CANCELLATION);
+            flinkConfig.set(RestartStrategyOptions.RESTART_STRATEGY, "fixed-delay");
+            flinkConfig.set(RestartStrategyOptions.RESTART_STRATEGY_FIXED_DELAY_ATTEMPTS, 3);
+            flinkConfig.set(
+                    RestartStrategyOptions.RESTART_STRATEGY_FIXED_DELAY_DELAY,
+                    Duration.ofSeconds(5));
+        }
+    }
+
+    public static PipelineOutputs build(
+            DataStream<AggTradeEvent> trades,
+            Duration allowedLateness,
+            BigDecimal priceChangeThreshold) {
+        SingleOutputStreamOperator<WindowMetric> windowMetrics = trades
+                .filter(event -> event != null && event.getSymbol() != null)
+                .name("filter-valid-trades")
+                .keyBy(AggTradeEvent::getSymbol)
+                .window(SlidingEventTimeWindows.of(Duration.ofMinutes(1), Duration.ofSeconds(10)))
+                .allowedLateness(allowedLateness)
+                .sideOutputLateData(LATE_TRADES_TAG)
+                .aggregate(new TradeWindowAggregateFunction(), new WindowMetricProcessFunction())
+                .name("sliding-1m-10s-window");
+
+        DataStream<AggTradeEvent> lateTrades = windowMetrics.getSideOutput(LATE_TRADES_TAG);
+
+        DataStream<PipelineHealthEvent> lateHealthEvents = lateTrades
+                .map(trade -> PipelineHealthEvent.lateEvent(
+                        trade.getSymbol(),
+                        "flink-job",
+                        trade.getTradeTime(),
+                        1L,
+                        Math.max(0L, trade.getCollectorReceiveTime() - trade.getTradeTime())))
+                .returns(PipelineHealthEvent.class)
+                .name("late-trade-health-mapper");
+
+        DataStream<ThresholdAlert> alerts = windowMetrics
+                .flatMap(new FixedPriceMoveAlertFunction(priceChangeThreshold))
+                .name("fixed-price-move-rule");
+
+        return new PipelineOutputs(windowMetrics, lateTrades, lateHealthEvents, alerts);
+    }
+}

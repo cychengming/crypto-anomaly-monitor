@@ -3,6 +3,7 @@ package com.crypto.monitor.flink.serialization;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.crypto.monitor.common.model.AggTradeEvent;
+import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.ThresholdAlert;
 import com.crypto.monitor.common.model.WindowMetric;
 import com.crypto.monitor.flink.window.TradeWindowAccumulator;
@@ -78,6 +79,26 @@ class AggTradeEventSerializationTest {
                 false,
                 1735100062100L);
         assertPojoRoundTrip(ThresholdAlert.class, alert);
+
+        PipelineHealthEvent lateHealth = PipelineHealthEvent.lateEvent(
+                "BTCUSDT",
+                "flink-job",
+                1735100060000L,
+                1L,
+                12500L);
+        assertPojoRoundTrip(PipelineHealthEvent.class, lateHealth);
+
+        PipelineHealthEvent gapHealth = new PipelineHealthEvent(
+                "ETHUSDT",
+                "GAP",
+                "collector",
+                1735100070000L,
+                1000L,
+                1050L,
+                null,
+                1L,
+                null);
+        assertPojoRoundTrip(PipelineHealthEvent.class, gapHealth);
     }
 
     private static <T> void assertPojoRoundTrip(Class<T> clazz, T original) throws Exception {

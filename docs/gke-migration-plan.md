@@ -1,0 +1,149 @@
+# Hybrid GKE Migration & Learning Plan
+
+Step-by-step migration plan for deploying `crypto-anomaly-monitor` onto Google Kubernetes Engine (GKE) while staying within a **\$200 GCP free credit** budget. Each phase pairs concrete infrastructure steps with the GCP and Kubernetes concepts practiced.
+
+> **Recommended prerequisite**: Complete **Stage 2** locally first (Flink checkpoints, `allowedLateness`, late-event side output, and recovery tests) so the first cloud deployment exercises real checkpoint recovery against Google Cloud Storage (GCS).
+
+---
+
+## Target "Hybrid GKE" Cost Profile
+
+Always-on managed services such as Managed Service for Apache Kafka (~\$200–\$300+/mo), Memorystore for Redis (~\$35/mo), Cloud NAT + External Load Balancer (~\$50/mo), or a second GKE cluster (\$73/mo control plane) would exhaust \$200 quickly.
+
+Instead, this plan runs **1× GKE Standard zonal cluster** (`\$0` control-plane fee for the first zonal cluster per billing account) with self-hosted stateful services on Persistent Disks and `kubectl port-forward` for UI access:
+
+| Component | GCP Choice | Est. Cost |
+| --- | --- | --- |
+| **Kubernetes** | 1× GKE Standard zonal cluster (`asia-southeast1-a`, 2× `e2-standard-2` nodes or Spot VMs) | ~\$50–\$95/mo (~\$20–\$35/mo Spot) |
+| **Flink** | Flink Kubernetes Operator (`flink:2.3.1-java21` Application Mode) | Included in GKE nodes |
+| **Kafka** | Single-node KRaft `StatefulSet` (or Strimzi) on Persistent Disk | ~\$3–\$5/mo (disk) |
+| **InfluxDB, Grafana, Redis** | `StatefulSet` / `Deployment` in GKE | Included in GKE nodes |
+| **MySQL (Stage 3+)** | Cloud SQL `db-f1-micro` or MySQL `StatefulSet` | ~\$10/mo (or \$0 extra in GKE) |
+| **Checkpoints & Savepoints** | Google Cloud Storage (`gs://<PROJECT>-flink-state`) | < \$1/mo |
+| **Registry & Secrets** | Artifact Registry + Secret Manager | < \$1/mo |
+| **UI Access** | `kubectl port-forward` (no Cloud LB / Cloud NAT) | \$0 |
+
+---
+
+## Phase 0: GCP Setup & Cost Guardrails
+
+1. Create a dedicated GCP project and link the \$200 billing credit.
+2. Set **Billing Budget Alerts** at **\$50, \$100, and \$150** before provisioning compute.
+3. Use region **`asia-southeast1` (Singapore)**, zone **`asia-southeast1-a`**:
+   - Avoids Binance US HTTP 451 geo-restrictions (`api.binance.com` / `stream.binance.com`).
+   - Keeps low network latency to Binance market-data endpoints.
+4. Enable required APIs:
+   - `container.googleapis.com` (GKE)
+   - `artifactregistry.googleapis.com` (Docker registry)
+   - `storage.googleapis.com` (GCS)
+   - `secretmanager.googleapis.com` (Secrets)
+5. Create:
+   - Artifact Registry Docker repository: `asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor`
+   - GCS bucket in `asia-southeast1`: `gs://<PROJECT>-flink-state`
+
+**Concepts learned**: GCP IAM, regional vs. zonal resources, FinOps budget alerts, and exchange geo-restrictions.
+
+---
+
+## Phase 1: Containerize `collector` and `flink-job`
+
+Multi-stage Dockerfiles are included in the repository:
+
+- [collector/Dockerfile](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/collector/Dockerfile): builds shaded `collector.jar` on `maven:3.9.9-eclipse-temurin-21` and runs on `eclipse-temurin:21-jre-alpine` as non-root `app` with `-XX:MaxRAMPercentage=75.0`.
+- [flink-job/Dockerfile](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/flink-job/Dockerfile): builds `flink-job` with `-Pcluster` (`provided` Flink core scope), copies `/opt/flink/usrlib/flink-job.jar` into `flink:2.3.1-java21`, and enables `/opt/flink/plugins/gs-fs-hadoop/flink-gs-fs-hadoop-2.3.1.jar` for `gs://` checkpoint/savepoint storage.
+
+Build, tag, and push to Artifact Registry:
+
+```bash
+gcloud auth configure-docker asia-southeast1-docker.pkg.dev
+
+docker build -f collector/Dockerfile -t asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/collector:v1 .
+docker build -f flink-job/Dockerfile -t asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/flink-job:v1 .
+
+docker push asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/collector:v1
+docker push asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/flink-job:v1
+```
+
+**Concepts learned**: Multi-stage Docker builds, container-aware JVM memory (`MaxRAMPercentage`), Flink Application Mode (`/opt/flink/usrlib`), and Flink plugin classloader isolation (`/opt/flink/plugins`).
+
+---
+
+## Phase 2: Create the GKE Cluster & Workload Identity
+
+1. Provision 1× GKE Standard zonal cluster in `asia-southeast1-a` with Workload Identity enabled (add `--spot` for ~60–70% compute savings):
+   ```bash
+   gcloud container clusters create crypto-monitor-gke \
+     --zone asia-southeast1-a \
+     --num-nodes 2 \
+     --machine-type e2-standard-2 \
+     --workload-pool=<PROJECT>.svc.id.goog \
+     --spot
+   ```
+2. Fetch credentials and create the `crypto-monitor` namespace:
+   ```bash
+   gcloud container clusters get-credentials crypto-monitor-gke --zone asia-southeast1-a
+   kubectl create namespace crypto-monitor
+   ```
+3. Bind a Kubernetes ServiceAccount (`flink-sa`) to a GCP ServiceAccount granted `roles/storage.objectAdmin` on `gs://<PROJECT>-flink-state` only (no static JSON key files).
+
+**Concepts learned**: GKE zonal control plane pricing, Spot VM preemption tradeoffs, Kubernetes Namespaces, and **Workload Identity Federation**.
+
+---
+
+## Phase 3: Migrate Infrastructure Manifests (`infra/k8s/`)
+
+Translate [docker-compose.yml](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/docker-compose.yml) into Kubernetes resources under `infra/k8s/`:
+
+| Compose Service | Kubernetes Resource | Key Notes |
+| --- | --- | --- |
+| `kafka` (KRaft) | `StatefulSet` (1 replica) + Headless `Service` + `PVC` (`10Gi`) | Internal listener `kafka-0.kafka.crypto-monitor.svc.cluster.local:29092` |
+| `kafka-init` | `Job` | Creates `agg-trades` (6p), `rule-changes` (1p compacted), `agg-trades-replay` (6p) |
+| `influxdb` + `influxdb-init` | `StatefulSet` + `Service` + `PVC` (`10Gi`) + `Job` | Admin password and API token stored in a K8s `Secret` |
+| `grafana` | `Deployment` + `Service` + `ConfigMap`s | Mounts datasource and dashboard JSON files from `infra/grafana/provisioning/` |
+
+Keep all Services `ClusterIP` (no public LoadBalancer).
+
+**Concepts learned**: `StatefulSet` vs. `Deployment`, `PersistentVolumeClaim` on GCE Persistent Disks, Cluster DNS, one-shot `Job`s, `ConfigMap`s, `Secret`s, and readiness/liveness probes.
+
+---
+
+## Phase 4: Deploy `collector` & `flink-job` (Flink Kubernetes Operator)
+
+1. **Collector `Deployment`**:
+   - Image: `asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/collector:v1`
+   - Env: `KAFKA_BOOTSTRAP_SERVERS=kafka:29092`, `BINANCE_SYMBOLS=BTCUSDT,ETHUSDT` (no proxy needed in `asia-southeast1`).
+2. **Install Flink Kubernetes Operator** via Helm into `flink-operator` namespace.
+3. **Apply `FlinkDeployment` CRD**:
+   - `image`: `asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/flink-job:v1`
+   - `serviceAccount: flink-sa`
+   - `flinkConfiguration`:
+     - `state.checkpoints.dir: gs://<PROJECT>-flink-state/checkpoints`
+     - `state.savepoints.dir: gs://<PROJECT>-flink-state/savepoints`
+     - `high-availability.type: kubernetes`
+     - `high-availability.storageDir: gs://<PROJECT>-flink-state/ha`
+   - `job.jarURI: local:///opt/flink/usrlib/flink-job.jar`
+   - `args`: `--kafka-bootstrap=kafka:29092`, `--starting-offsets=committed-latest`, `--influx-url=http://influxdb:8086`, `--influx-token=$(INFLUXDB_TOKEN)`.
+
+**Concepts learned**: Kubernetes Operators & CRDs, Flink Native Kubernetes HA, and GCS-backed incremental checkpointing.
+
+---
+
+## Phase 5: Verify, Fault-Inject & Scale-to-Zero FinOps
+
+1. **Access UIs privately** (`$0` networking overhead):
+   ```bash
+   kubectl -n crypto-monitor port-forward svc/grafana 3000:3000
+   kubectl -n crypto-monitor port-forward svc/crypto-anomaly-monitor-rest 8081:8081
+   ```
+2. **Verify GCS checkpoints**: confirm `_metadata` and checkpoint state files appear in `gs://<PROJECT>-flink-state/checkpoints/`.
+3. **Fault-injection drill**:
+   ```bash
+   kubectl -n crypto-monitor delete pod -l component=taskmanager
+   ```
+   Observe the operator recreate the TaskManager pod, restore from GCS checkpoint, and resume Kafka consumption without losing windows.
+4. **Pause compute between sessions** (preserves disks, GCS state, and cluster config while dropping node compute cost to `\$0`):
+   ```bash
+   gcloud container clusters resize crypto-monitor-gke --zone asia-southeast1-a --num-nodes=0
+   # Resume later:
+   gcloud container clusters resize crypto-monitor-gke --zone asia-southeast1-a --num-nodes=2
+   ```

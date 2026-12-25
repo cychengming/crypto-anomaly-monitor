@@ -3,6 +3,7 @@ package com.crypto.monitor.flink.sink;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.WindowMetric;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -12,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.flink.api.connector.sink2.SinkWriter;
 import org.junit.jupiter.api.Test;
 
 class InfluxDbWindowMetricSinkTest {
@@ -50,8 +52,7 @@ class InfluxDbWindowMetricSinkTest {
                     2,
                     60_000L);
 
-            try (InfluxDbWindowMetricSink.InfluxWriter writer =
-                         (InfluxDbWindowMetricSink.InfluxWriter) sink.createWriter(null)) {
+            try (SinkWriter<WindowMetric> writer = sink.createWriter(null)) {
                 writer.write(sampleMetric("BTCUSDT", 1000L), null);
                 assertThat(attempts.get()).isEqualTo(0);
 
@@ -70,6 +71,43 @@ class InfluxDbWindowMetricSinkTest {
             assertThat(receivedBodies).hasSize(2);
             assertThat(authHeaders).containsOnly("Token test-token");
             assertThat(queries).containsOnly("org=crypto-monitor&bucket=window_metrics&precision=ms");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void writesPipelineHealthPointsToConfiguredHealthBucket() throws Exception {
+        List<String> receivedBodies = new ArrayList<>();
+        List<String> queries = new ArrayList<>();
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v2/write", exchange -> {
+            byte[] bytes = exchange.getRequestBody().readAllBytes();
+            queries.add(exchange.getRequestURI().getQuery());
+            receivedBodies.add(new String(bytes, StandardCharsets.UTF_8));
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+        });
+        server.start();
+
+        try {
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            InfluxDbPipelineHealthSink sink = new InfluxDbPipelineHealthSink(
+                    baseUrl,
+                    "crypto-monitor",
+                    "pipeline_health",
+                    "health-token",
+                    1,
+                    1000L);
+
+            try (SinkWriter<PipelineHealthEvent> writer = sink.createWriter(null)) {
+                writer.write(PipelineHealthEvent.lateEvent("BTCUSDT", "flink-job", 1735100010000L, 1L, 12000L), null);
+            }
+
+            assertThat(queries).containsOnly("org=crypto-monitor&bucket=pipeline_health&precision=ms");
+            assertThat(receivedBodies).containsExactly(
+                    "pipeline_health,symbol=BTCUSDT,event_type=LATE_EVENT,source=flink-job late_count=1i,stale_ms=12000i 1735100010000");
         } finally {
             server.stop(0);
         }
@@ -95,8 +133,7 @@ class InfluxDbWindowMetricSinkTest {
                     "bad-token",
                     1,
                     1000L);
-            InfluxDbWindowMetricSink.InfluxWriter writer =
-                    (InfluxDbWindowMetricSink.InfluxWriter) sink.createWriter(null);
+            SinkWriter<WindowMetric> writer = sink.createWriter(null);
 
             assertThatThrownBy(() -> writer.write(sampleMetric("BTCUSDT", 1000L), null))
                     .isInstanceOf(IOException.class)

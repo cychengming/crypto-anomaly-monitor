@@ -2,7 +2,7 @@
 
 Real-time cryptocurrency market anomaly monitoring system built with Java 21, Apache Kafka (KRaft), Apache Flink 2.x, InfluxDB 2.x, and Grafana.
 
-See [docs/design-report.md](docs/design-report.md) for the full architecture, state design, failure-handling analysis, and staged roadmap.
+See [docs/design-report.md](docs/design-report.md) for the full architecture, state design, failure-handling analysis, and staged roadmap, and [docs/gke-migration-plan.md](docs/gke-migration-plan.md) for the Hybrid GKE deployment plan.
 
 ## Pinned Toolchain & Services (Stage 0)
 
@@ -17,9 +17,9 @@ See [docs/design-report.md](docs/design-report.md) for the full architecture, st
 
 ## Modules
 
-- `common` — Shared Flink POJOs (`AggTradeEvent`, `WindowMetric`, `ThresholdAlert`) and Kafka topic constants (`KafkaTopics`).
+- `common` — Shared Flink POJOs (`AggTradeEvent`, `WindowMetric`, `ThresholdAlert`, `PipelineHealthEvent`) and Kafka topic constants (`KafkaTopics`).
 - `collector` — Binance Spot WebSocket/REST ingestion (`--mode=collect` streams `@aggTrade` into Kafka `agg-trades`; `--mode=check` verifies Stage 0 connectivity).
-- `flink-job` — Apache Flink 2.3.1 stream-processing job (Kafka `agg-trades` -> 1m/10s event-time sliding windows -> InfluxDB 2.x + threshold alert logging).
+- `flink-job` — Apache Flink 2.3.1 stream-processing job (checkpointed Kafka `agg-trades` -> 1m/10s sliding windows with `allowedLateness` -> InfluxDB `window_metrics`, dropped late-event side output -> InfluxDB `pipeline_health`, and threshold alert logging).
 - `rule-publisher` — MySQL-to-Kafka rule sync service (placeholder; implemented in Stage 4).
 
 ## Build & Run Unit Tests
@@ -63,7 +63,7 @@ Stop all containers:
 docker compose down
 ```
 
-## Stage 1 End-to-End Core Loop
+## Stage 1 & Stage 2 End-to-End Pipeline
 
 After building (`mvn -B -DskipTests install`) and starting Docker Compose (`docker compose up -d`), run the collector and Flink job in two terminals:
 
@@ -73,13 +73,40 @@ After building (`mvn -B -DskipTests install`) and starting Docker Compose (`dock
 mvn -pl collector exec:java "-Dexec.args=--symbols=BTCUSDT,ETHUSDT --kafka-bootstrap=localhost:9092"
 ```
 
-2. **Flink job** (computes 1m/10s sliding windows, writes `window_metrics` to InfluxDB, and logs `[ALERT]` when `|price_change| > threshold`; runs the shaded jar directly so Flink's async operator deserialization uses the standard application classloader):
+2. **Flink job** (computes 1m/10s sliding windows with incremental checkpoints, `allowedLateness`, late-event side output to `pipeline_health`, and `[ALERT]` logging; runs the shaded jar directly so Flink's async operator deserialization uses the standard application classloader):
 
 ```bash
-java -jar flink-job/target/flink-job-0.1.0-SNAPSHOT.jar --kafka-bootstrap=localhost:9092 --starting-offsets=latest --price-change-threshold=0.005
+java -jar flink-job/target/flink-job-0.1.0-SNAPSHOT.jar \
+  --kafka-bootstrap=localhost:9092 \
+  --starting-offsets=committed-latest \
+  --checkpoint-interval-ms=10000 \
+  --out-of-orderness-seconds=5 \
+  --allowed-lateness-seconds=5 \
+  --idleness-seconds=15 \
+  --price-change-threshold=0.005
 ```
 
-To verify threshold alerts immediately on live market ticks, lower `--price-change-threshold=0.00001`. Then open **Crypto Anomaly Monitor - Overview** in Grafana at `http://localhost:3000`.
+- `--starting-offsets` supports `committed-latest` (default, resumes committed offsets on restart), `committed-earliest`, `latest`, and `earliest`.
+- `--checkpoint-dir` defaults to `./checkpoints` (git-ignored).
+- To verify threshold alerts immediately on live market ticks, lower `--price-change-threshold=0.00001`. Then open **Crypto Anomaly Monitor - Overview** in Grafana at `http://localhost:3000`.
+
+## Container Images (Docker / GKE)
+
+Build both production images from the repository root:
+
+```bash
+docker build -f collector/Dockerfile -t crypto-monitor-collector:local .
+docker build -f flink-job/Dockerfile -t crypto-monitor-flink-job:local .
+```
+
+- **Collector container** (run against the Docker Compose Kafka network):
+
+```bash
+docker run --rm --network crypto-anomaly-monitor_default crypto-monitor-collector:local \
+  --symbols=BTCUSDT,ETHUSDT --kafka-bootstrap=kafka:29092
+```
+
+- **Flink Application Mode image** ([flink-job/Dockerfile](flink-job/Dockerfile)): builds `flink-job` with `-Pcluster`, places `/opt/flink/usrlib/flink-job.jar` for `local:///opt/flink/usrlib/flink-job.jar` (`FlinkDeployment` / GKE), and enables Flink's GCS filesystem plugin under `/opt/flink/plugins/gs-fs-hadoop/`.
 
 ## Stage 0 Binance Connectivity Check
 

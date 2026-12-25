@@ -1,0 +1,13 @@
+.git
+**/target
+.idea
+*.iml
+.vscode
+.env
+docs
+infra
+*.log
+logs
+checkpoints
+savepoints
+README.md

@@ -2,6 +2,7 @@ package com.crypto.monitor.flink.sink;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.WindowMetric;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
@@ -42,5 +43,34 @@ class InfluxLineProtocolEncoderTest {
                         + "vwap=50050.00000000,"
                         + "contains_backfilled=true "
                         + "1735100060000");
+    }
+
+    @Test
+    void encodesPipelineHealthEventOmittingNullOptionalFields() {
+        PipelineHealthEvent lateEvent = PipelineHealthEvent.lateEvent(
+                "BTCUSDT",
+                "flink-job",
+                1735100010000L,
+                1L,
+                14200L);
+
+        assertThat(InfluxLineProtocolEncoder.encodeHealth(lateEvent)).isEqualTo(
+                "pipeline_health,symbol=BTCUSDT,event_type=LATE_EVENT,source=flink-job "
+                        + "late_count=1i,stale_ms=14200i 1735100010000");
+
+        PipelineHealthEvent gapEvent = new PipelineHealthEvent(
+                "ETHUSDT",
+                "GAP",
+                "collector",
+                1735100020000L,
+                500L,
+                525L,
+                null,
+                1L,
+                null);
+
+        assertThat(InfluxLineProtocolEncoder.encodeHealth(gapEvent)).isEqualTo(
+                "pipeline_health,symbol=ETHUSDT,event_type=GAP,source=collector "
+                        + "gap_from_id=500i,gap_to_id=525i,reconnect_count=1i 1735100020000");
     }
 }

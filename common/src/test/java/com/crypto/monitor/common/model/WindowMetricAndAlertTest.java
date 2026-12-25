@@ -51,6 +51,8 @@ class WindowMetricAndAlertTest {
         alert.setThreshold(new BigDecimal("0.005"));
         alert.setContainsBackfilled(true);
         alert.setDetectedAt(1735100062100L);
+        alert.setLateUpdated(true);
+        alert.setShouldNotify(false);
 
         String json = objectMapper.writeValueAsString(alert);
         ThresholdAlert restored = objectMapper.readValue(json, ThresholdAlert.class);
@@ -58,5 +60,7 @@ class WindowMetricAndAlertTest {
         assertThat(restored).isEqualTo(alert);
         assertThat(restored.getObservedValue()).isEqualByComparingTo("-0.0085");
         assertThat(restored.isContainsBackfilled()).isTrue();
+        assertThat(restored.isLateUpdated()).isTrue();
+        assertThat(restored.isShouldNotify()).isFalse();
     }
 }

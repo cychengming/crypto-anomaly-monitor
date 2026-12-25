@@ -45,6 +45,19 @@ public final class BinanceEndpoints {
         return URI.create(normalizedBase + "/api/v3/aggTrades?symbol=" + upperSymbol + "&limit=" + limit);
     }
 
+    public static URI aggTradesFromIdRestUri(String restBaseUrl, String symbol, long fromId, int limit) {
+        if (fromId < 0) {
+            throw new IllegalArgumentException("fromId must be non-negative, got: " + fromId);
+        }
+        if (limit <= 0 || limit > 1000) {
+            throw new IllegalArgumentException("limit must be between 1 and 1000, got: " + limit);
+        }
+        String normalizedBase = stripTrailingSlash(restBaseUrl);
+        String upperSymbol = requireNonBlank(symbol, "symbol").toUpperCase(Locale.ROOT);
+        return URI.create(
+                normalizedBase + "/api/v3/aggTrades?symbol=" + upperSymbol + "&fromId=" + fromId + "&limit=" + limit);
+    }
+
     private static String stripTrailingSlash(String baseUrl) {
         String nonBlank = requireNonBlank(baseUrl, "baseUrl");
         return nonBlank.endsWith("/") ? nonBlank.substring(0, nonBlank.length() - 1) : nonBlank;

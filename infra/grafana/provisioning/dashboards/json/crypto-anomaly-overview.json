@@ -252,11 +252,50 @@
       ],
       "title": "Pipeline Health — Dropped Late Events — ${symbol}",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "mysql",
+        "uid": "mysql-crypto-monitor"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "inspect": false
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "id": 6,
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "mysql",
+            "uid": "mysql-crypto-monitor"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT symbol, rule_name, rule_version, severity, FROM_UNIXTIME(event_time / 1000) AS event_time, observed_value, threshold_or_baseline, contains_backfilled, is_late_updated, updated_at FROM alerts WHERE symbol = '${symbol}' ORDER BY event_time DESC, id DESC LIMIT 50;",
+          "refId": "A"
+        }
+      ],
+      "title": "Recent Alerts (MySQL) — ${symbol}",
+      "type": "table"
     }
   ],
   "refresh": "5s",
   "schemaVersion": 39,
-  "tags": ["crypto", "flink", "stage-1", "stage-2"],
+  "tags": ["crypto", "flink", "stage-1", "stage-2", "stage-3"],
   "templating": {
     "list": [
       {

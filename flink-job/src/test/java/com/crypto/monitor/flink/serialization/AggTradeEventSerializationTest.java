@@ -6,6 +6,7 @@ import com.crypto.monitor.common.model.AggTradeEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.ThresholdAlert;
 import com.crypto.monitor.common.model.WindowMetric;
+import com.crypto.monitor.flink.alert.AlertSuppressionState;
 import com.crypto.monitor.flink.window.TradeWindowAccumulator;
 import java.math.BigDecimal;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
@@ -77,8 +78,13 @@ class AggTradeEventSerializationTest {
                 new BigDecimal("0.00650000"),
                 new BigDecimal("0.005"),
                 false,
-                1735100062100L);
+                1735100062100L,
+                true,
+                false);
         assertPojoRoundTrip(ThresholdAlert.class, alert);
+
+        AlertSuppressionState suppressionState = new AlertSuppressionState(1735100060000L, "WARN", 3L);
+        assertPojoRoundTrip(AlertSuppressionState.class, suppressionState);
 
         PipelineHealthEvent lateHealth = PipelineHealthEvent.lateEvent(
                 "BTCUSDT",

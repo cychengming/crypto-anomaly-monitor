@@ -23,13 +23,24 @@ public record JobConfig(
         long checkpointMinPauseMs,
         String checkpointDir,
         BigDecimal priceChangeThreshold,
+        long alertCooldownMs,
         String influxUrl,
         String influxOrg,
         String influxBucket,
         String influxHealthBucket,
         String influxToken,
         int influxBatchSize,
-        long influxFlushMs) implements Serializable {
+        long influxFlushMs,
+        boolean mysqlEnabled,
+        String mysqlUrl,
+        String mysqlUser,
+        String mysqlPassword,
+        int mysqlBatchSize,
+        long mysqlFlushMs,
+        boolean redisEnabled,
+        String redisHost,
+        int redisPort,
+        int redisTtlSeconds) implements Serializable {
 
     public static JobConfig fromArgsAndEnv(String[] args) {
         String kafkaBootstrap = envOrDefault("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092");
@@ -47,6 +58,7 @@ public record JobConfig(
                 "FLINK_CHECKPOINT_DIR",
                 new File("checkpoints").getAbsoluteFile().toURI().toString());
         BigDecimal priceChangeThreshold = new BigDecimal(envOrDefault("ALERT_PRICE_CHANGE_THRESHOLD", "0.005"));
+        long alertCooldownMs = Long.parseLong(envOrDefault("ALERT_COOLDOWN_MS", "60000"));
         String influxUrl = envOrDefault("INFLUXDB_URL", "http://localhost:8086");
         String influxOrg = envOrDefault("INFLUXDB_ORG", "crypto-monitor");
         String influxBucket = envOrDefault("INFLUXDB_METRICS_BUCKET", "window_metrics");
@@ -54,6 +66,19 @@ public record JobConfig(
         String influxToken = envOrDefault("INFLUXDB_TOKEN", "crypto-monitor-dev-token");
         int influxBatchSize = Integer.parseInt(envOrDefault("INFLUXDB_BATCH_SIZE", "50"));
         long influxFlushMs = Long.parseLong(envOrDefault("INFLUXDB_FLUSH_MS", "2000"));
+        boolean mysqlEnabled = Boolean.parseBoolean(envOrDefault("MYSQL_ENABLED", "true"));
+        String mysqlUrl = envOrDefault(
+                "MYSQL_JDBC_URL",
+                "jdbc:mysql://localhost:3306/" + envOrDefault("MYSQL_DATABASE", "crypto_monitor")
+                        + "?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC");
+        String mysqlUser = envOrDefault("MYSQL_USER", "monitor");
+        String mysqlPassword = envOrDefault("MYSQL_PASSWORD", "monitorpassword123");
+        int mysqlBatchSize = Integer.parseInt(envOrDefault("MYSQL_BATCH_SIZE", "10"));
+        long mysqlFlushMs = Long.parseLong(envOrDefault("MYSQL_FLUSH_MS", "1000"));
+        boolean redisEnabled = Boolean.parseBoolean(envOrDefault("REDIS_ENABLED", "true"));
+        String redisHost = envOrDefault("REDIS_HOST", "localhost");
+        int redisPort = Integer.parseInt(envOrDefault("REDIS_PORT", "6379"));
+        int redisTtlSeconds = Integer.parseInt(envOrDefault("REDIS_TTL_SECONDS", "120"));
 
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
@@ -109,6 +134,10 @@ public record JobConfig(
                 priceChangeThreshold = new BigDecimal(arg.substring("--price-change-threshold=".length()));
             } else if ("--price-change-threshold".equals(arg) && i + 1 < args.length) {
                 priceChangeThreshold = new BigDecimal(args[++i]);
+            } else if (arg.startsWith("--alert-cooldown-ms=")) {
+                alertCooldownMs = Long.parseLong(arg.substring("--alert-cooldown-ms=".length()));
+            } else if ("--alert-cooldown-ms".equals(arg) && i + 1 < args.length) {
+                alertCooldownMs = Long.parseLong(args[++i]);
             } else if (arg.startsWith("--influx-url=")) {
                 influxUrl = arg.substring("--influx-url=".length());
             } else if ("--influx-url".equals(arg) && i + 1 < args.length) {
@@ -137,6 +166,46 @@ public record JobConfig(
                 influxFlushMs = Long.parseLong(arg.substring("--influx-flush-ms=".length()));
             } else if ("--influx-flush-ms".equals(arg) && i + 1 < args.length) {
                 influxFlushMs = Long.parseLong(args[++i]);
+            } else if (arg.startsWith("--mysql-enabled=")) {
+                mysqlEnabled = Boolean.parseBoolean(arg.substring("--mysql-enabled=".length()));
+            } else if ("--mysql-enabled".equals(arg) && i + 1 < args.length) {
+                mysqlEnabled = Boolean.parseBoolean(args[++i]);
+            } else if (arg.startsWith("--mysql-url=")) {
+                mysqlUrl = arg.substring("--mysql-url=".length());
+            } else if ("--mysql-url".equals(arg) && i + 1 < args.length) {
+                mysqlUrl = args[++i];
+            } else if (arg.startsWith("--mysql-user=")) {
+                mysqlUser = arg.substring("--mysql-user=".length());
+            } else if ("--mysql-user".equals(arg) && i + 1 < args.length) {
+                mysqlUser = args[++i];
+            } else if (arg.startsWith("--mysql-password=")) {
+                mysqlPassword = arg.substring("--mysql-password=".length());
+            } else if ("--mysql-password".equals(arg) && i + 1 < args.length) {
+                mysqlPassword = args[++i];
+            } else if (arg.startsWith("--mysql-batch-size=")) {
+                mysqlBatchSize = Integer.parseInt(arg.substring("--mysql-batch-size=".length()));
+            } else if ("--mysql-batch-size".equals(arg) && i + 1 < args.length) {
+                mysqlBatchSize = Integer.parseInt(args[++i]);
+            } else if (arg.startsWith("--mysql-flush-ms=")) {
+                mysqlFlushMs = Long.parseLong(arg.substring("--mysql-flush-ms=".length()));
+            } else if ("--mysql-flush-ms".equals(arg) && i + 1 < args.length) {
+                mysqlFlushMs = Long.parseLong(args[++i]);
+            } else if (arg.startsWith("--redis-enabled=")) {
+                redisEnabled = Boolean.parseBoolean(arg.substring("--redis-enabled=".length()));
+            } else if ("--redis-enabled".equals(arg) && i + 1 < args.length) {
+                redisEnabled = Boolean.parseBoolean(args[++i]);
+            } else if (arg.startsWith("--redis-host=")) {
+                redisHost = arg.substring("--redis-host=".length());
+            } else if ("--redis-host".equals(arg) && i + 1 < args.length) {
+                redisHost = args[++i];
+            } else if (arg.startsWith("--redis-port=")) {
+                redisPort = Integer.parseInt(arg.substring("--redis-port=".length()));
+            } else if ("--redis-port".equals(arg) && i + 1 < args.length) {
+                redisPort = Integer.parseInt(args[++i]);
+            } else if (arg.startsWith("--redis-ttl-seconds=")) {
+                redisTtlSeconds = Integer.parseInt(arg.substring("--redis-ttl-seconds=".length()));
+            } else if ("--redis-ttl-seconds".equals(arg) && i + 1 < args.length) {
+                redisTtlSeconds = Integer.parseInt(args[++i]);
             } else {
                 throw new IllegalArgumentException("Unknown or incomplete argument: " + arg);
             }
@@ -166,13 +235,24 @@ public record JobConfig(
                 checkpointMinPauseMs,
                 checkpointDir,
                 priceChangeThreshold,
+                alertCooldownMs,
                 influxUrl,
                 influxOrg,
                 influxBucket,
                 influxHealthBucket,
                 influxToken,
                 influxBatchSize,
-                influxFlushMs);
+                influxFlushMs,
+                mysqlEnabled,
+                mysqlUrl,
+                mysqlUser,
+                mysqlPassword,
+                mysqlBatchSize,
+                mysqlFlushMs,
+                redisEnabled,
+                redisHost,
+                redisPort,
+                redisTtlSeconds);
     }
 
     private static String envOrDefault(String key, String defaultValue) {

@@ -4,6 +4,7 @@ import com.crypto.monitor.common.model.AggTradeEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.ThresholdAlert;
 import com.crypto.monitor.common.model.WindowMetric;
+import com.crypto.monitor.flink.alert.AlertSuppressionProcessFunction;
 import com.crypto.monitor.flink.alert.FixedPriceMoveAlertFunction;
 import com.crypto.monitor.flink.config.JobConfig;
 import com.crypto.monitor.flink.window.TradeWindowAggregateFunction;
@@ -23,9 +24,9 @@ import org.apache.flink.streaming.api.windowing.assigners.SlidingEventTimeWindow
 import org.apache.flink.util.OutputTag;
 
 /**
- * Reusable Flink topology builder for Stage 2:
+ * Reusable Flink topology builder:
  * sliding 1m/10s event-time windows, bounded {@code allowedLateness}, late-event side output,
- * and fixed-threshold alert evaluation.
+ * threshold evaluation, and event-time repeat suppression.
  */
 public final class CryptoAnomalyPipeline {
 
@@ -77,6 +78,14 @@ public final class CryptoAnomalyPipeline {
             DataStream<AggTradeEvent> trades,
             Duration allowedLateness,
             BigDecimal priceChangeThreshold) {
+        return build(trades, allowedLateness, priceChangeThreshold, Duration.ZERO);
+    }
+
+    public static PipelineOutputs build(
+            DataStream<AggTradeEvent> trades,
+            Duration allowedLateness,
+            BigDecimal priceChangeThreshold,
+            Duration alertCooldown) {
         SingleOutputStreamOperator<WindowMetric> windowMetrics = trades
                 .filter(event -> event != null && event.getSymbol() != null)
                 .name("filter-valid-trades")
@@ -101,7 +110,10 @@ public final class CryptoAnomalyPipeline {
 
         DataStream<ThresholdAlert> alerts = windowMetrics
                 .flatMap(new FixedPriceMoveAlertFunction(priceChangeThreshold))
-                .name("fixed-price-move-rule");
+                .name("fixed-price-move-rule")
+                .keyBy(alert -> alert.getSymbol() + ":" + alert.getRuleName())
+                .process(new AlertSuppressionProcessFunction(alertCooldown.toMillis()))
+                .name("event-time-alert-suppression");
 
         return new PipelineOutputs(windowMetrics, lateTrades, lateHealthEvents, alerts);
     }

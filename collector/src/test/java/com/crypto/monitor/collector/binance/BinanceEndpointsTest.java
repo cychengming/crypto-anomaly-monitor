@@ -23,6 +23,10 @@ class BinanceEndpointsTest {
         URI rest = BinanceEndpoints.aggTradesRestUri("https://api.binance.com", "ethusdt", 50);
         assertThat(rest.toString())
                 .isEqualTo("https://api.binance.com/api/v3/aggTrades?symbol=ETHUSDT&limit=50");
+
+        URI restFromId = BinanceEndpoints.aggTradesFromIdRestUri("https://data-api.binance.vision/", "btcusdt", 12345L, 1000);
+        assertThat(restFromId.toString())
+                .isEqualTo("https://data-api.binance.vision/api/v3/aggTrades?symbol=BTCUSDT&fromId=12345&limit=1000");
     }
 
     @Test

@@ -5,12 +5,15 @@ import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.ThresholdAlert;
 import com.crypto.monitor.common.model.WindowMetric;
 import com.crypto.monitor.flink.alert.AlertLoggingSink;
+import com.crypto.monitor.flink.alert.AlertSuppressionState;
 import com.crypto.monitor.flink.config.JobConfig;
 import com.crypto.monitor.flink.pipeline.CryptoAnomalyPipeline;
 import com.crypto.monitor.flink.pipeline.CryptoAnomalyPipeline.PipelineOutputs;
 import com.crypto.monitor.flink.serialization.AggTradeDeserializationSchema;
 import com.crypto.monitor.flink.sink.InfluxDbPipelineHealthSink;
 import com.crypto.monitor.flink.sink.InfluxDbWindowMetricSink;
+import com.crypto.monitor.flink.sink.MySqlAlertSink;
+import com.crypto.monitor.flink.sink.RedisLatestStateSink;
 import java.time.Duration;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
@@ -26,9 +29,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Stage 2 Flink stream-processing job:
- * Kafka {@code agg-trades} (checkpoint-committed offsets) -> 1m/10s sliding windows with {@code allowedLateness}
- * -> InfluxDB 2.x ({@code window_metrics} and {@code pipeline_health}) + threshold alert logging.
+ * Stage 3 Flink stream-processing job:
+ * Kafka {@code agg-trades} -> 1m/10s sliding windows -> InfluxDB 2.x, Redis latest snapshots,
+ * event-time alert suppression, and MySQL idempotent alert upserts.
  */
 public final class CryptoAnomalyMonitorJob {
 
@@ -50,6 +53,7 @@ public final class CryptoAnomalyMonitorJob {
         verifyPojoType(WindowMetric.class);
         verifyPojoType(ThresholdAlert.class);
         verifyPojoType(PipelineHealthEvent.class);
+        verifyPojoType(AlertSuppressionState.class);
 
         OffsetsInitializer offsetsInitializer = resolveOffsetsInitializer(jobConfig.startingOffsets());
 
@@ -70,7 +74,8 @@ public final class CryptoAnomalyMonitorJob {
         LOG.info(
                 "Starting CryptoAnomalyMonitorJob (bootstrap={}, topic={}, groupId={}, startingOffsets={}, "
                         + "parallelism={}, outOfOrderness={}s, allowedLateness={}s, idleness={}s, "
-                        + "checkpointIntervalMs={}, checkpointDir={}, priceThreshold={}, influx={}/{}/{},{})",
+                        + "checkpointIntervalMs={}, priceThreshold={}, alertCooldownMs={}, "
+                        + "mysqlEnabled={}, redisEnabled={}, influx={}/{}/{},{})",
                 jobConfig.kafkaBootstrap(),
                 jobConfig.kafkaTopic(),
                 jobConfig.kafkaGroupId(),
@@ -80,8 +85,10 @@ public final class CryptoAnomalyMonitorJob {
                 jobConfig.allowedLatenessSeconds(),
                 jobConfig.idlenessSeconds(),
                 jobConfig.checkpointIntervalMs(),
-                jobConfig.checkpointDir(),
                 jobConfig.priceChangeThreshold().toPlainString(),
+                jobConfig.alertCooldownMs(),
+                jobConfig.mysqlEnabled(),
+                jobConfig.redisEnabled(),
                 jobConfig.influxUrl(),
                 jobConfig.influxOrg(),
                 jobConfig.influxBucket(),
@@ -92,7 +99,8 @@ public final class CryptoAnomalyMonitorJob {
         PipelineOutputs outputs = CryptoAnomalyPipeline.build(
                 trades,
                 Duration.ofSeconds(jobConfig.allowedLatenessSeconds()),
-                jobConfig.priceChangeThreshold());
+                jobConfig.priceChangeThreshold(),
+                Duration.ofMillis(jobConfig.alertCooldownMs()));
 
         outputs.windowMetrics()
                 .sinkTo(new InfluxDbWindowMetricSink(
@@ -103,6 +111,15 @@ public final class CryptoAnomalyMonitorJob {
                         jobConfig.influxBatchSize(),
                         jobConfig.influxFlushMs()))
                 .name("influxdb-window-metrics-sink");
+
+        if (jobConfig.redisEnabled()) {
+            outputs.windowMetrics()
+                    .sinkTo(new RedisLatestStateSink(
+                            jobConfig.redisHost(),
+                            jobConfig.redisPort(),
+                            jobConfig.redisTtlSeconds()))
+                    .name("redis-latest-state-sink");
+        }
 
         outputs.lateHealthEvents()
                 .sinkTo(new InfluxDbPipelineHealthSink(
@@ -117,6 +134,17 @@ public final class CryptoAnomalyMonitorJob {
         outputs.alerts()
                 .sinkTo(new AlertLoggingSink())
                 .name("alert-logging-sink");
+
+        if (jobConfig.mysqlEnabled()) {
+            outputs.alerts()
+                    .sinkTo(new MySqlAlertSink(
+                            jobConfig.mysqlUrl(),
+                            jobConfig.mysqlUser(),
+                            jobConfig.mysqlPassword(),
+                            jobConfig.mysqlBatchSize(),
+                            jobConfig.mysqlFlushMs()))
+                    .name("mysql-alert-sink");
+        }
 
         env.execute("crypto-anomaly-monitor");
     }

@@ -27,7 +27,7 @@ public class AlertLoggingSink implements Sink<ThresholdAlert> {
             long detectionLagMs = alert.getDetectedAt() - alert.getWindowEnd();
             LOG.warn(
                     "[ALERT] symbol={} rule={} severity={} window=[{}, {}] observedPriceChange={} threshold={} "
-                            + "detectionLagMs={} containsBackfilled={}",
+                            + "detectionLagMs={} containsBackfilled={} lateUpdated={} shouldNotify={}",
                     alert.getSymbol(),
                     alert.getRuleName(),
                     alert.getSeverity(),
@@ -36,7 +36,9 @@ public class AlertLoggingSink implements Sink<ThresholdAlert> {
                     alert.getObservedValue().toPlainString(),
                     alert.getThreshold().toPlainString(),
                     detectionLagMs,
-                    alert.isContainsBackfilled());
+                    alert.isContainsBackfilled(),
+                    alert.isLateUpdated(),
+                    alert.isShouldNotify());
         }
 
         @Override

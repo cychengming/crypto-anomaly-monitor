@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.util.Objects;
 
 /**
- * Threshold anomaly alert emitted by the Flink evaluation stage.
+ * Threshold anomaly alert emitted by the Flink evaluation and suppression stages.
  */
 public class ThresholdAlert {
 
@@ -19,6 +19,8 @@ public class ThresholdAlert {
     private BigDecimal threshold;
     private boolean containsBackfilled;
     private long detectedAt;
+    private boolean lateUpdated;
+    private boolean shouldNotify = true;
 
     public ThresholdAlert() {
     }
@@ -35,6 +37,36 @@ public class ThresholdAlert {
             BigDecimal threshold,
             boolean containsBackfilled,
             long detectedAt) {
+        this(
+                symbol,
+                ruleName,
+                ruleVersion,
+                severity,
+                eventTime,
+                windowStart,
+                windowEnd,
+                observedValue,
+                threshold,
+                containsBackfilled,
+                detectedAt,
+                false,
+                true);
+    }
+
+    public ThresholdAlert(
+            String symbol,
+            String ruleName,
+            int ruleVersion,
+            String severity,
+            long eventTime,
+            long windowStart,
+            long windowEnd,
+            BigDecimal observedValue,
+            BigDecimal threshold,
+            boolean containsBackfilled,
+            long detectedAt,
+            boolean lateUpdated,
+            boolean shouldNotify) {
         this.symbol = symbol;
         this.ruleName = ruleName;
         this.ruleVersion = ruleVersion;
@@ -46,6 +78,8 @@ public class ThresholdAlert {
         this.threshold = threshold;
         this.containsBackfilled = containsBackfilled;
         this.detectedAt = detectedAt;
+        this.lateUpdated = lateUpdated;
+        this.shouldNotify = shouldNotify;
     }
 
     public String getSymbol() {
@@ -136,6 +170,22 @@ public class ThresholdAlert {
         this.detectedAt = detectedAt;
     }
 
+    public boolean isLateUpdated() {
+        return lateUpdated;
+    }
+
+    public void setLateUpdated(boolean lateUpdated) {
+        this.lateUpdated = lateUpdated;
+    }
+
+    public boolean isShouldNotify() {
+        return shouldNotify;
+    }
+
+    public void setShouldNotify(boolean shouldNotify) {
+        this.shouldNotify = shouldNotify;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -150,6 +200,8 @@ public class ThresholdAlert {
                 && windowEnd == that.windowEnd
                 && containsBackfilled == that.containsBackfilled
                 && detectedAt == that.detectedAt
+                && lateUpdated == that.lateUpdated
+                && shouldNotify == that.shouldNotify
                 && Objects.equals(symbol, that.symbol)
                 && Objects.equals(ruleName, that.ruleName)
                 && Objects.equals(severity, that.severity)
@@ -170,7 +222,9 @@ public class ThresholdAlert {
                 observedValue,
                 threshold,
                 containsBackfilled,
-                detectedAt);
+                detectedAt,
+                lateUpdated,
+                shouldNotify);
     }
 
     @Override
@@ -187,6 +241,8 @@ public class ThresholdAlert {
                 + ", threshold=" + threshold
                 + ", containsBackfilled=" + containsBackfilled
                 + ", detectedAt=" + detectedAt
+                + ", lateUpdated=" + lateUpdated
+                + ", shouldNotify=" + shouldNotify
                 + '}';
     }
 }

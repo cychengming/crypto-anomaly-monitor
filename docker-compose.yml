@@ -89,6 +89,38 @@ services:
         fi
         influx bucket list
 
+  mysql:
+    image: mysql:8.4.13
+    container_name: crypto-monitor-mysql
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpassword123}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-crypto_monitor}
+      MYSQL_USER: ${MYSQL_USER:-monitor}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-monitorpassword123}
+    volumes:
+      - ./infra/mysql/init:/docker-entrypoint-initdb.d:ro
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysqladmin ping -h localhost -u$$MYSQL_USER --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  redis:
+    image: redis:7.4.12-alpine
+    container_name: crypto-monitor-redis
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "no", "--save", ""]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   grafana:
     image: grafana/grafana:12.4.10
     container_name: crypto-monitor-grafana
@@ -97,12 +129,17 @@ services:
     depends_on:
       influxdb:
         condition: service_healthy
+      mysql:
+        condition: service_healthy
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-adminpassword123}
       INFLUXDB_ORG: ${INFLUXDB_ORG:-crypto-monitor}
       INFLUXDB_METRICS_BUCKET: ${INFLUXDB_METRICS_BUCKET:-window_metrics}
       INFLUXDB_TOKEN: ${INFLUXDB_TOKEN:-crypto-monitor-dev-token}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-crypto_monitor}
+      MYSQL_USER: ${MYSQL_USER:-monitor}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-monitorpassword123}
     volumes:
       - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana-data:/var/lib/grafana
@@ -152,6 +189,7 @@ volumes:
   kafka-data:
   influxdb-data:
   influxdb-config:
+  mysql-data:
   grafana-data:
   flink-checkpoints:
   flink-savepoints:

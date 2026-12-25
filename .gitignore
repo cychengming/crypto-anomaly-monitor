@@ -1,0 +1,31 @@
+# Maven
+target/
+**/target/
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.next
+release.properties
+
+# IDEs
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+
+# Environment & secrets
+.env
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs & local Flink state
+*.log
+logs/
+checkpoints/
+savepoints/

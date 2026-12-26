@@ -22,6 +22,7 @@ public class ThresholdAlert {
     private boolean lateUpdated;
     private boolean shouldNotify = true;
     private long cooldownMs;
+    private long windowTriggerTime;
 
     public ThresholdAlert() {
     }
@@ -100,6 +101,40 @@ public class ThresholdAlert {
             boolean lateUpdated,
             boolean shouldNotify,
             long cooldownMs) {
+        this(
+                symbol,
+                ruleName,
+                ruleVersion,
+                severity,
+                eventTime,
+                windowStart,
+                windowEnd,
+                observedValue,
+                threshold,
+                containsBackfilled,
+                detectedAt,
+                lateUpdated,
+                shouldNotify,
+                cooldownMs,
+                0L);
+    }
+
+    public ThresholdAlert(
+            String symbol,
+            String ruleName,
+            int ruleVersion,
+            String severity,
+            long eventTime,
+            long windowStart,
+            long windowEnd,
+            BigDecimal observedValue,
+            BigDecimal threshold,
+            boolean containsBackfilled,
+            long detectedAt,
+            boolean lateUpdated,
+            boolean shouldNotify,
+            long cooldownMs,
+            long windowTriggerTime) {
         this.symbol = symbol;
         this.ruleName = ruleName;
         this.ruleVersion = ruleVersion;
@@ -114,6 +149,7 @@ public class ThresholdAlert {
         this.lateUpdated = lateUpdated;
         this.shouldNotify = shouldNotify;
         this.cooldownMs = cooldownMs;
+        this.windowTriggerTime = windowTriggerTime;
     }
 
     public String getSymbol() {
@@ -228,6 +264,14 @@ public class ThresholdAlert {
         this.cooldownMs = cooldownMs;
     }
 
+    public long getWindowTriggerTime() {
+        return windowTriggerTime;
+    }
+
+    public void setWindowTriggerTime(long windowTriggerTime) {
+        this.windowTriggerTime = windowTriggerTime;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -245,6 +289,7 @@ public class ThresholdAlert {
                 && lateUpdated == that.lateUpdated
                 && shouldNotify == that.shouldNotify
                 && cooldownMs == that.cooldownMs
+                && windowTriggerTime == that.windowTriggerTime
                 && Objects.equals(symbol, that.symbol)
                 && Objects.equals(ruleName, that.ruleName)
                 && Objects.equals(severity, that.severity)
@@ -268,7 +313,8 @@ public class ThresholdAlert {
                 detectedAt,
                 lateUpdated,
                 shouldNotify,
-                cooldownMs);
+                cooldownMs,
+                windowTriggerTime);
     }
 
     @Override
@@ -288,6 +334,7 @@ public class ThresholdAlert {
                 + ", lateUpdated=" + lateUpdated
                 + ", shouldNotify=" + shouldNotify
                 + ", cooldownMs=" + cooldownMs
+                + ", windowTriggerTime=" + windowTriggerTime
                 + '}';
     }
 }

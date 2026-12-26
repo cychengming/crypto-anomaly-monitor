@@ -3,19 +3,24 @@ package com.crypto.monitor.flink.sink;
 import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.sink2.SinkWriter;
 import org.apache.flink.api.connector.sink2.WriterInitContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import redis.clients.jedis.Jedis;
+import redis.clients.jedis.Pipeline;
 import redis.clients.jedis.exceptions.JedisException;
 import redis.clients.jedis.exceptions.JedisNoScriptException;
 
 /**
- * Atomic Redis Lua {@link Sink} updating {@code market:latest:<symbol>} only when
+ * Pipelined atomic Redis Lua {@link Sink} updating {@code market:latest:<symbol>} only when
  * {@code incoming_event_time >= stored_event_time} and refreshing key TTL.
+ * Batches and coalesces per-symbol snapshots between flushes to avoid per-record RTT stalls.
  */
 public class RedisLatestStateSink implements Sink<SymbolFeatureSnapshot> {
 
@@ -59,8 +64,19 @@ public class RedisLatestStateSink implements Sink<SymbolFeatureSnapshot> {
     private final String host;
     private final int port;
     private final int ttlSeconds;
+    private final int batchSize;
+    private final long flushIntervalMs;
 
     public RedisLatestStateSink(String host, int port, int ttlSeconds) {
+        this(host, port, ttlSeconds, 1, 0L);
+    }
+
+    public RedisLatestStateSink(
+            String host,
+            int port,
+            int ttlSeconds,
+            int batchSize,
+            long flushIntervalMs) {
         this.host = InfluxLineBatchWriter.requireNonBlank(host, "redisHost");
         if (port <= 0 || port > 65535) {
             throw new IllegalArgumentException("redisPort must be between 1 and 65535");
@@ -68,8 +84,16 @@ public class RedisLatestStateSink implements Sink<SymbolFeatureSnapshot> {
         if (ttlSeconds <= 0) {
             throw new IllegalArgumentException("ttlSeconds must be positive");
         }
+        if (batchSize <= 0) {
+            throw new IllegalArgumentException("batchSize must be positive");
+        }
+        if (flushIntervalMs < 0) {
+            throw new IllegalArgumentException("flushIntervalMs must be non-negative");
+        }
         this.port = port;
         this.ttlSeconds = ttlSeconds;
+        this.batchSize = batchSize;
+        this.flushIntervalMs = flushIntervalMs;
     }
 
     public static String keyForSymbol(String symbol) {
@@ -78,7 +102,7 @@ public class RedisLatestStateSink implements Sink<SymbolFeatureSnapshot> {
 
     @Override
     public SinkWriter<SymbolFeatureSnapshot> createWriter(WriterInitContext context) {
-        return new RedisWriter(host, port, ttlSeconds);
+        return new RedisWriter(host, port, ttlSeconds, batchSize, flushIntervalMs);
     }
 
     static final class RedisWriter implements SinkWriter<SymbolFeatureSnapshot> {
@@ -89,13 +113,19 @@ public class RedisLatestStateSink implements Sink<SymbolFeatureSnapshot> {
         private final String host;
         private final int port;
         private final int ttlSeconds;
+        private final int batchSize;
+        private final long flushIntervalMs;
+        private final Map<String, SymbolFeatureSnapshot> pendingBySymbol = new LinkedHashMap<>();
+        private long lastFlushMs = System.currentTimeMillis();
         private Jedis jedis;
         private String scriptSha;
 
-        RedisWriter(String host, int port, int ttlSeconds) {
+        RedisWriter(String host, int port, int ttlSeconds, int batchSize, long flushIntervalMs) {
             this.host = host;
             this.port = port;
             this.ttlSeconds = ttlSeconds;
+            this.batchSize = batchSize;
+            this.flushIntervalMs = flushIntervalMs;
         }
 
         @Override
@@ -103,8 +133,99 @@ public class RedisLatestStateSink implements Sink<SymbolFeatureSnapshot> {
             if (snapshot == null || snapshot.getSymbol() == null) {
                 return;
             }
-            List<String> keys = List.of(keyForSymbol(snapshot.getSymbol()));
-            List<String> args = List.of(
+            pendingBySymbol.merge(
+                    snapshot.getSymbol(),
+                    snapshot,
+                    (existing, incoming) -> incoming.getEventTime() >= existing.getEventTime() ? incoming : existing);
+
+            long now = System.currentTimeMillis();
+            if (pendingBySymbol.size() >= batchSize || (now - lastFlushMs) >= flushIntervalMs) {
+                flushBuffer();
+            }
+        }
+
+        @Override
+        public void flush(boolean endOfInput) throws IOException, InterruptedException {
+            flushBuffer();
+        }
+
+        @Override
+        public void close() throws IOException, InterruptedException {
+            try {
+                flushBuffer();
+            } finally {
+                closeClient();
+            }
+        }
+
+        private void flushBuffer() throws IOException, InterruptedException {
+            if (pendingBySymbol.isEmpty()) {
+                return;
+            }
+            List<SymbolFeatureSnapshot> batch = new ArrayList<>(pendingBySymbol.values());
+            long backoffMs = INITIAL_BACKOFF_MS;
+            JedisException lastError = null;
+
+            for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+                try {
+                    Jedis client = ensureClient();
+                    try {
+                        executePipelinedBatch(client, batch);
+                    } catch (JedisNoScriptException noscript) {
+                        scriptSha = client.scriptLoad(LUA_UPSERT_SCRIPT);
+                        executePipelinedBatch(client, batch);
+                    }
+                    pendingBySymbol.clear();
+                    lastFlushMs = System.currentTimeMillis();
+                    return;
+                } catch (JedisException e) {
+                    lastError = e;
+                    closeClient();
+                    if (attempt < MAX_ATTEMPTS) {
+                        LOG.warn(
+                                "Redis pipelined batch attempt {}/{} (size={}) failed ({}); retrying in {} ms",
+                                attempt,
+                                MAX_ATTEMPTS,
+                                batch.size(),
+                                e.getMessage(),
+                                backoffMs);
+                        Thread.sleep(backoffMs);
+                        backoffMs *= 2;
+                    }
+                }
+            }
+
+            throw new IOException("Redis pipelined Lua upsert failed after " + MAX_ATTEMPTS + " attempts", lastError);
+        }
+
+        private void executePipelinedBatch(Jedis client, List<SymbolFeatureSnapshot> batch) {
+            if (batch.size() == 1) {
+                SymbolFeatureSnapshot s = batch.get(0);
+                client.evalsha(scriptSha, List.of(keyForSymbol(s.getSymbol())), argsFor(s));
+                return;
+            }
+
+            Pipeline pipeline = client.pipelined();
+            for (SymbolFeatureSnapshot s : batch) {
+                pipeline.evalsha(scriptSha, List.of(keyForSymbol(s.getSymbol())), argsFor(s));
+            }
+            List<Object> results = pipeline.syncAndReturnAll();
+            for (Object result : results) {
+                if (result instanceof JedisNoScriptException noscript) {
+                    throw noscript;
+                }
+                if (result instanceof Throwable error) {
+                    String msg = error.getMessage();
+                    if (msg != null && msg.contains("NOSCRIPT")) {
+                        throw new JedisNoScriptException(msg, error);
+                    }
+                    throw new JedisException(error);
+                }
+            }
+        }
+
+        private List<String> argsFor(SymbolFeatureSnapshot snapshot) {
+            return List.of(
                     Long.toString(snapshot.getEventTime()),
                     plainOrZero(snapshot.getLatestPrice()),
                     plainOrZero(snapshot.getPriceChange1m()),
@@ -115,46 +236,6 @@ public class RedisLatestStateSink implements Sink<SymbolFeatureSnapshot> {
                     plainOrEmpty(snapshot.getPriceChange5m()),
                     plainOrEmpty(snapshot.getPriceChange15m()),
                     plainOrEmpty(snapshot.getVolumeBaselineMean()));
-
-            long backoffMs = INITIAL_BACKOFF_MS;
-            JedisException lastError = null;
-
-            for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-                try {
-                    Jedis client = ensureClient();
-                    try {
-                        client.evalsha(scriptSha, keys, args);
-                    } catch (JedisNoScriptException noscript) {
-                        scriptSha = client.scriptLoad(LUA_UPSERT_SCRIPT);
-                        client.evalsha(scriptSha, keys, args);
-                    }
-                    return;
-                } catch (JedisException e) {
-                    lastError = e;
-                    closeClient();
-                    if (attempt < MAX_ATTEMPTS) {
-                        LOG.warn(
-                                "Redis Lua upsert attempt {}/{} failed ({}); retrying in {} ms",
-                                attempt,
-                                MAX_ATTEMPTS,
-                                e.getMessage(),
-                                backoffMs);
-                        Thread.sleep(backoffMs);
-                        backoffMs *= 2;
-                    }
-                }
-            }
-
-            throw new IOException("Redis Lua upsert failed after " + MAX_ATTEMPTS + " attempts", lastError);
-        }
-
-        @Override
-        public void flush(boolean endOfInput) {
-        }
-
-        @Override
-        public void close() {
-            closeClient();
         }
 
         private Jedis ensureClient() {

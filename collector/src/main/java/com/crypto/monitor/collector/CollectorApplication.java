@@ -2,15 +2,15 @@ package com.crypto.monitor.collector;
 
 import com.crypto.monitor.collector.binance.BinanceConnectivityChecker;
 import com.crypto.monitor.collector.binance.BinanceKafkaCollector;
+import com.crypto.monitor.collector.replay.KafkaReplayTool;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Entry point for the Binance market-data collector.
+ * Entry point for the Binance market-data collector and Kafka replay CLI.
  *
- * <p>Supports {@code --mode=collect} (default, streams combined {@code @aggTrade} into Kafka) and
- * {@code --mode=check} (Stage 0 REST/WebSocket connectivity verifier).
+ * <p>Supports {@code --mode=collect} (default), {@code --mode=check}, and {@code --mode=replay}.
  */
 public final class CollectorApplication {
 
@@ -36,7 +36,9 @@ public final class CollectorApplication {
         boolean ok = switch (mode.trim().toLowerCase(Locale.ROOT)) {
             case "collect" -> new BinanceKafkaCollector().run(remainingArgs);
             case "check" -> new BinanceConnectivityChecker().run(remainingArgs);
-            default -> throw new IllegalArgumentException("Unsupported --mode: " + mode + " (expected collect or check)");
+            case "replay" -> new KafkaReplayTool().run(remainingArgs);
+            default -> throw new IllegalArgumentException(
+                    "Unsupported --mode: " + mode + " (expected collect, check, or replay)");
         };
 
         if (!ok) {

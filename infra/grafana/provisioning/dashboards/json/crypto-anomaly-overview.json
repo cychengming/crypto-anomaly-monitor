@@ -295,7 +295,7 @@
   ],
   "refresh": "5s",
   "schemaVersion": 39,
-  "tags": ["crypto", "flink", "stage-1", "stage-2", "stage-3"],
+  "tags": ["crypto", "flink", "stage-1", "stage-2", "stage-3", "stage-4", "stage-5"],
   "templating": {
     "list": [
       {
@@ -304,25 +304,23 @@
           "text": "BTCUSDT",
           "value": "BTCUSDT"
         },
+        "datasource": {
+          "type": "influxdb",
+          "uid": "influxdb-crypto-monitor"
+        },
+        "definition": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"window_metrics\", tag: \"symbol\", start: -24h)",
         "hide": 0,
         "includeAll": false,
         "label": "Symbol",
         "multi": false,
         "name": "symbol",
-        "options": [
-          {
-            "selected": true,
-            "text": "BTCUSDT",
-            "value": "BTCUSDT"
-          },
-          {
-            "selected": false,
-            "text": "ETHUSDT",
-            "value": "ETHUSDT"
-          }
-        ],
-        "query": "BTCUSDT,ETHUSDT",
-        "type": "custom"
+        "options": [],
+        "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"window_metrics\", tag: \"symbol\", start: -24h)",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
       }
     ]
   },
@@ -334,5 +332,5 @@
   "timezone": "browser",
   "title": "Crypto Anomaly Monitor - Overview",
   "uid": "crypto-anomaly-overview",
-  "version": 1
+  "version": 2
 }

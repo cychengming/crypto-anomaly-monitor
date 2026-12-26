@@ -3,6 +3,7 @@ package com.crypto.monitor.collector.binance;
 import com.crypto.monitor.collector.health.InfluxPipelineHealthReporter;
 import com.crypto.monitor.collector.kafka.KafkaAggTradePublisher;
 import com.crypto.monitor.common.config.KafkaTopics;
+import com.crypto.monitor.common.metrics.LatencyStats;
 import com.crypto.monitor.common.model.AggTradeEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
 import java.net.InetSocketAddress;
@@ -215,6 +216,13 @@ public final class BinanceKafkaCollector {
         AtomicBoolean stopRequested = new AtomicBoolean(false);
         CountDownLatch stoppedLatch = new CountDownLatch(1);
         AtomicLong receivedCount = new AtomicLong(0);
+        LatencyStats feedLagStats = new LatencyStats();
+        AtomicLong intervalStartMs = new AtomicLong(System.currentTimeMillis());
+        AtomicLong intervalReceivedStart = new AtomicLong(0);
+        AtomicLong peakRateDeciPerSec = new AtomicLong(0);
+        AtomicLong reconnectCount = new AtomicLong(0);
+        AtomicLong rolloverCount = new AtomicLong(0);
+        AtomicLong gapCount = new AtomicLong(0);
         ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "collector-stale-watchdog");
             t.setDaemon(true);
@@ -226,7 +234,12 @@ public final class BinanceKafkaCollector {
 
             TradeContinuityManager continuityManager = new TradeContinuityManager(
                     restClient,
-                    healthReporter::report,
+                    event -> {
+                        if ("GAP".equals(event.getEventType())) {
+                            gapCount.incrementAndGet();
+                        }
+                        healthReporter.report(event);
+                    },
                     publisher::publish,
                     options.maxBackfillGapIds(),
                     options.maxBackfillDisconnectSeconds() * 1000L);
@@ -276,7 +289,14 @@ public final class BinanceKafkaCollector {
                             publisher,
                             continuityManager,
                             stopRequested,
-                            receivedCount);
+                            receivedCount,
+                            feedLagStats,
+                            intervalStartMs,
+                            intervalReceivedStart,
+                            peakRateDeciPerSec,
+                            reconnectCount,
+                            rolloverCount,
+                            gapCount);
 
                     if (outcome == SessionOutcome.CLEAN_STOP
                             || stopRequested.get()
@@ -287,6 +307,7 @@ public final class BinanceKafkaCollector {
                     continuityManager.onDisconnect(System.currentTimeMillis());
 
                     if (outcome == SessionOutcome.PLANNED_ROLLOVER) {
+                        rolloverCount.incrementAndGet();
                         LOG.info("Proactive 24h rollover reconnect starting immediately");
                         healthReporter.report(new PipelineHealthEvent(
                                 "ALL",
@@ -302,6 +323,7 @@ public final class BinanceKafkaCollector {
                         continue;
                     }
 
+                    reconnectCount.incrementAndGet();
                     healthReporter.report(new PipelineHealthEvent(
                             "ALL",
                             "RECONNECT",
@@ -333,10 +355,16 @@ public final class BinanceKafkaCollector {
             }
 
             LOG.info(
-                    "Collector stopping: received={}, kafkaSent={}, kafkaFailed={}",
+                    "Collector stopping: received={}, kafkaSent={}, kafkaFailed={}, peakRatePerSec={}, "
+                            + "feedLagMs=[{}], reconnects={}, rollovers={}, gaps={}",
                     receivedCount.get(),
                     publisher.getSentCount(),
-                    publisher.getFailedCount());
+                    publisher.getFailedCount(),
+                    String.format(Locale.ROOT, "%.1f", peakRateDeciPerSec.get() / 10.0),
+                    feedLagStats.snapshot().formatCompact(),
+                    reconnectCount.get(),
+                    rolloverCount.get(),
+                    gapCount.get());
             return receivedCount.get() > 0 && publisher.getFailedCount() == 0;
         }
     }
@@ -348,7 +376,14 @@ public final class BinanceKafkaCollector {
             KafkaAggTradePublisher publisher,
             TradeContinuityManager continuityManager,
             AtomicBoolean stopRequested,
-            AtomicLong receivedCount) {
+            AtomicLong receivedCount,
+            LatencyStats feedLagStats,
+            AtomicLong intervalStartMs,
+            AtomicLong intervalReceivedStart,
+            AtomicLong peakRateDeciPerSec,
+            AtomicLong reconnectCount,
+            AtomicLong rolloverCount,
+            AtomicLong gapCount) {
         CompletableFuture<SessionOutcome> sessionDone = new CompletableFuture<>();
         AtomicBoolean closing = new AtomicBoolean(false);
         AtomicLong lastStatsLogMs = new AtomicLong(System.currentTimeMillis());
@@ -380,6 +415,7 @@ public final class BinanceKafkaCollector {
                     continuityManager.onTrade(event);
                     long received = receivedCount.incrementAndGet();
                     long lagMs = receiveTime - event.getTradeTime();
+                    feedLagStats.record(lagMs);
 
                     if (received <= 4) {
                         LOG.info(
@@ -395,12 +431,23 @@ public final class BinanceKafkaCollector {
                     long prevLog = lastStatsLogMs.get();
                     if (receiveTime - prevLog >= STATS_INTERVAL_MS
                             && lastStatsLogMs.compareAndSet(prevLog, receiveTime)) {
+                        long elapsedMs = Math.max(1L, receiveTime - intervalStartMs.getAndSet(receiveTime));
+                        long deltaTrades = received - intervalReceivedStart.getAndSet(received);
+                        double ratePerSec = (deltaTrades * 1000.0) / elapsedMs;
+                        long rateDeci = Math.round(ratePerSec * 10.0);
+                        peakRateDeciPerSec.accumulateAndGet(rateDeci, Math::max);
                         LOG.info(
-                                "Collector stats: received={}, kafkaSent={}, kafkaFailed={}, latestFeedLagMs={}",
+                                "Collector stats: received={}, kafkaSent={}, kafkaFailed={}, ratePerSec={}, "
+                                        + "peakRatePerSec={}, feedLagMs=[{}], reconnects={}, rollovers={}, gaps={}",
                                 received,
                                 publisher.getSentCount(),
                                 publisher.getFailedCount(),
-                                lagMs);
+                                String.format(Locale.ROOT, "%.1f", ratePerSec),
+                                String.format(Locale.ROOT, "%.1f", peakRateDeciPerSec.get() / 10.0),
+                                feedLagStats.snapshot().formatCompact(),
+                                reconnectCount.get(),
+                                rolloverCount.get(),
+                                gapCount.get());
                     }
 
                     if (options.maxMessages() > 0 && received >= options.maxMessages()) {

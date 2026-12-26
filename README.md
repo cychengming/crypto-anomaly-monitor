@@ -2,7 +2,7 @@
 
 Real-time cryptocurrency market anomaly monitoring system built with Java 21, Apache Kafka (KRaft), Apache Flink 2.x, InfluxDB 2.x, and Grafana.
 
-See [docs/design-report.md](docs/design-report.md) for the full architecture, state design, failure-handling analysis, and staged roadmap, and [docs/gke-migration-plan.md](docs/gke-migration-plan.md) for the Hybrid GKE deployment plan.
+See [docs/design-report.md](docs/design-report.md) for the full architecture, state design, failure-handling analysis, and staged roadmap, [docs/gke-migration-plan.md](docs/gke-migration-plan.md) for the Hybrid GKE deployment plan, and [docs/stage5-benchmarks.md](docs/stage5-benchmarks.md) for Stage 5 multi-symbol & replay measurements.
 
 ## Pinned Toolchain & Services (Stage 0)
 
@@ -20,7 +20,7 @@ See [docs/design-report.md](docs/design-report.md) for the full architecture, st
 ## Modules
 
 - `common` — Shared Flink POJOs (`AggTradeEvent`, `WindowMetric`, `ThresholdAlert`, `PipelineHealthEvent`) and Kafka topic constants (`KafkaTopics`).
-- `collector` — Binance Spot WebSocket/REST ingestion (`--mode=collect` streams `@aggTrade` into Kafka `agg-trades` with gap backfill, 24h rollover, and stale-feed telemetry; `--mode=check` verifies Stage 0 connectivity).
+- `collector` — Binance Spot WebSocket/REST ingestion (`--mode=collect` streams `@aggTrade` into Kafka `agg-trades` with gap backfill, 24h rollover, feed-lag percentiles, and stale-feed telemetry; `--mode=check` verifies Stage 0 connectivity; `--mode=replay` replays recorded `agg-trades` slices into `agg-trades-replay` at `10x`/`50x`/`max` speed).
 - `flink-job` — Apache Flink 2.3.1 stream-processing job (checkpointed Kafka `agg-trades` + compacted `rule-changes` -> 1m/10s sliding windows with `allowedLateness` -> minute-boundary `MapState` baselines & 5m/15m Redis Lua snapshots -> adaptive rules & broadcast hot-swaps + event-time suppression -> MySQL `alerts` upsert, InfluxDB `window_metrics` + `pipeline_health`).
 - `rule-publisher` — Polls versioned rules from MySQL `rules` and publishes updates keyed by `rule_key` to compacted Kafka `rule-changes`.
 
@@ -67,7 +67,7 @@ Stop all containers:
 docker compose down
 ```
 
-## Stage 1–4 End-to-End Pipeline
+## Stage 1–5 End-to-End Pipeline
 
 After building (`mvn -B -DskipTests package`) and starting Docker Compose (`docker compose up -d`), run the collector, rule-publisher, and Flink job in separate terminals:
 
@@ -103,9 +103,39 @@ java -jar flink-job/target/flink-job-0.1.0-SNAPSHOT.jar \
 - `--pinned-rule-version=<version>` pins evaluation to the initial rule snapshot and ignores live `rule-changes` broadcasts for deterministic replays; `--dynamic-rules-enabled=false` runs static rules without subscribing to `rule-changes`.
 - `--baseline-warmup-minutes` (default `5`), `--baseline-history-minutes` (default `60`), `--volume-surge-multiplier` (`3.0`), `--return-zscore-threshold` (`3.0`), and `--vwap-deviation-threshold` (`0.003`) configure Stage 4 adaptive thresholds and fallback defaults.
 - `--checkpoint-dir` defaults to `./checkpoints` (git-ignored).
-- Pass `--mysql-enabled=false` or `--redis-enabled=false` to disable external sinks in isolated local runs.
-- Redis `market:latest:<symbol>` hashes store `latest_price`, `price_change_1m`, `volume_1m`, `vwap_1m`, `trade_count_1m`, `event_time`, and once minute-boundary warmups/history are populated: `price_change_5m`, `price_change_15m`, and `volume_baseline_mean`.
+- Pass `--influx-enabled=false`, `--mysql-enabled=false`, or `--redis-enabled=false` to disable external sinks in isolated local or replay benchmark runs.
+- Redis `market:latest:<symbol>` writes use pipelined Jedis `EVALSHA` batching with per-symbol coalescing (`--redis-batch-size=50`, `--redis-flush-ms=1000`) and store `latest_price`, `price_change_1m`, `volume_1m`, `vwap_1m`, `trade_count_1m`, `event_time`, plus `price_change_5m`, `price_change_15m`, and `volume_baseline_mean` once minute-boundary baselines warm up.
+- Pass `--webhook-url=<http-endpoint>` (`--webhook-rate-limit-per-minute=20`, `--webhook-timeout-ms=3000`) to enable rate-limited outbound webhook notifications (same-`windowEnd` late updates with `shouldNotify=false` are automatically skipped).
 - To test dynamic rule hot-swaps live without restarting Flink, update `*:FIXED_PRICE_MOVE_1M` in MySQL (`UPDATE rules SET threshold_value = 0.00001, rule_version = rule_version + 1 WHERE rule_key = '*:FIXED_PRICE_MOVE_1M';`) while `rule-publisher` is running, then open **Crypto Anomaly Monitor - Overview** in Grafana at `http://localhost:3000`.
+
+## Stage 5 Accelerated Replay & Benchmarks
+
+Replay a recorded `agg-trades` slice into `agg-trades-replay` at `10x`, `50x`, or `max` speed while preserving event-time timestamps and ordering:
+
+```bash
+java -jar collector/target/collector-0.1.0-SNAPSHOT.jar \
+  --mode=replay \
+  --kafka-bootstrap=localhost:9092 \
+  --source-topic=agg-trades \
+  --target-topic=agg-trades-replay \
+  --speed=max
+```
+
+Then run `flink-job` against the replay topic with pinned rules for deterministic latency/skew benchmarking:
+
+```bash
+java -jar flink-job/target/flink-job-0.1.0-SNAPSHOT.jar \
+  --kafka-bootstrap=localhost:9092 \
+  --kafka-topic=agg-trades-replay \
+  --kafka-group-id=crypto-anomaly-monitor-replay \
+  --starting-offsets=earliest \
+  --pinned-rule-version=1 \
+  --parallelism=2 \
+  --influx-enabled=false \
+  --mysql-enabled=false
+```
+
+See [docs/stage5-benchmarks.md](docs/stage5-benchmarks.md) for measured 20-symbol live soak and 1.45M-record replay results.
 
 ## Container Images (Docker / GKE)
 

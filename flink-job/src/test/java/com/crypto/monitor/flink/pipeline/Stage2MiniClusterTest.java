@@ -325,6 +325,10 @@ class Stage2MiniClusterTest {
                 a.getObservedValue(),
                 a.getThreshold(),
                 a.isContainsBackfilled(),
+                0L,
+                a.isLateUpdated(),
+                a.isShouldNotify(),
+                a.getCooldownMs(),
                 0L);
     }
 

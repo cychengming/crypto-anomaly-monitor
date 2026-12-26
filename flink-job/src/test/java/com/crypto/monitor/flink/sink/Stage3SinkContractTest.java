@@ -146,6 +146,30 @@ class Stage3SinkContractTest {
         }
     }
 
+    @Test
+    void redisLatestStateSinkCoalescesInBatchAndPipelinesMultipleSymbols() throws Exception {
+        String host = REDIS.getHost();
+        int port = REDIS.getMappedPort(6379);
+        RedisLatestStateSink sink = new RedisLatestStateSink(host, port, 30, 50, 60_000L);
+
+        try (SinkWriter<SymbolFeatureSnapshot> writer = sink.createWriter(null)) {
+            writer.write(snapshot("BTCUSDT", 300_000L, "51000.00", "0.01", null, "3.0"), null);
+            // Coalesced in-batch stale update for BTCUSDT must not override newer eventTime=300_000
+            writer.write(snapshot("BTCUSDT", 290_000L, "49000.00", "0.00", null, "1.0"), null);
+            writer.write(snapshot("ETHUSDT", 310_000L, "3200.00", "0.02", "0.03", "50.0"), null);
+            writer.flush(true);
+        }
+
+        try (Jedis jedis = new Jedis(host, port)) {
+            assertThat(jedis.hget(RedisLatestStateSink.keyForSymbol("BTCUSDT"), "latest_price"))
+                    .isEqualTo("51000.00");
+            assertThat(jedis.hget(RedisLatestStateSink.keyForSymbol("ETHUSDT"), "latest_price"))
+                    .isEqualTo("3200.00");
+            assertThat(jedis.hget(RedisLatestStateSink.keyForSymbol("ETHUSDT"), "price_change_15m"))
+                    .isEqualTo("0.03");
+        }
+    }
+
     private static SymbolFeatureSnapshot snapshot(
             String symbol,
             long eventTime,

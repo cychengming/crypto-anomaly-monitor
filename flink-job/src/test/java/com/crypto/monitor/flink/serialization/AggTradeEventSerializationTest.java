@@ -83,7 +83,9 @@ class AggTradeEventSerializationTest {
                 false,
                 1735100062100L,
                 true,
-                false);
+                false,
+                60_000L,
+                1735100062050L);
         assertPojoRoundTrip(ThresholdAlert.class, alert);
 
         AlertSuppressionState suppressionState = new AlertSuppressionState(1735100060000L, "WARN", 3L);

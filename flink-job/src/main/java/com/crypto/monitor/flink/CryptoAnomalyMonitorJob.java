@@ -20,6 +20,7 @@ import com.crypto.monitor.flink.sink.InfluxDbPipelineHealthSink;
 import com.crypto.monitor.flink.sink.InfluxDbWindowMetricSink;
 import com.crypto.monitor.flink.sink.MySqlAlertSink;
 import com.crypto.monitor.flink.sink.RedisLatestStateSink;
+import com.crypto.monitor.flink.sink.WebhookNotificationSink;
 import java.time.Duration;
 import java.util.Map;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
@@ -89,7 +90,8 @@ public final class CryptoAnomalyMonitorJob {
                         + "startingOffsets={}, dynamicRules={}, pinnedRuleVersion={}, parallelism={}, "
                         + "outOfOrderness={}s, allowedLateness={}s, idleness={}s, checkpointIntervalMs={}, "
                         + "priceThreshold={}, volumeSurgeMultiplier={}, zScoreThreshold={}, vwapThreshold={}, "
-                        + "warmupMin={}, historyMin={}, alertCooldownMs={}, mysqlEnabled={}, redisEnabled={}, "
+                        + "warmupMin={}, historyMin={}, alertCooldownMs={}, influxEnabled={}, "
+                        + "mysqlEnabled={}, redisEnabled={} (batch={},flushMs={}), webhookEnabled={}, "
                         + "influx={}/{}/{},{})",
                 jobConfig.kafkaBootstrap(),
                 jobConfig.kafkaTopic(),
@@ -110,8 +112,12 @@ public final class CryptoAnomalyMonitorJob {
                 jobConfig.baselineWarmupMinutes(),
                 jobConfig.baselineHistoryMinutes(),
                 jobConfig.alertCooldownMs(),
+                jobConfig.influxEnabled(),
                 jobConfig.mysqlEnabled(),
                 jobConfig.redisEnabled(),
+                jobConfig.redisBatchSize(),
+                jobConfig.redisFlushMs(),
+                jobConfig.webhookUrl() != null && !jobConfig.webhookUrl().isBlank(),
                 jobConfig.influxUrl(),
                 jobConfig.influxOrg(),
                 jobConfig.influxBucket(),
@@ -162,34 +168,40 @@ public final class CryptoAnomalyMonitorJob {
                 fallbackLoader,
                 jobConfig.pinnedRuleVersion());
 
-        outputs.windowMetrics()
-                .sinkTo(new InfluxDbWindowMetricSink(
-                        jobConfig.influxUrl(),
-                        jobConfig.influxOrg(),
-                        jobConfig.influxBucket(),
-                        jobConfig.influxToken(),
-                        jobConfig.influxBatchSize(),
-                        jobConfig.influxFlushMs()))
-                .name("influxdb-window-metrics-sink");
+        if (jobConfig.influxEnabled()) {
+            outputs.windowMetrics()
+                    .sinkTo(new InfluxDbWindowMetricSink(
+                            jobConfig.influxUrl(),
+                            jobConfig.influxOrg(),
+                            jobConfig.influxBucket(),
+                            jobConfig.influxToken(),
+                            jobConfig.influxBatchSize(),
+                            jobConfig.influxFlushMs()))
+                    .name("influxdb-window-metrics-sink");
+        }
 
         if (jobConfig.redisEnabled()) {
             outputs.featureSnapshots()
                     .sinkTo(new RedisLatestStateSink(
                             jobConfig.redisHost(),
                             jobConfig.redisPort(),
-                            jobConfig.redisTtlSeconds()))
+                            jobConfig.redisTtlSeconds(),
+                            jobConfig.redisBatchSize(),
+                            jobConfig.redisFlushMs()))
                     .name("redis-latest-state-sink");
         }
 
-        outputs.lateHealthEvents()
-                .sinkTo(new InfluxDbPipelineHealthSink(
-                        jobConfig.influxUrl(),
-                        jobConfig.influxOrg(),
-                        jobConfig.influxHealthBucket(),
-                        jobConfig.influxToken(),
-                        1,
-                        jobConfig.influxFlushMs()))
-                .name("influxdb-pipeline-health-sink");
+        if (jobConfig.influxEnabled()) {
+            outputs.lateHealthEvents()
+                    .sinkTo(new InfluxDbPipelineHealthSink(
+                            jobConfig.influxUrl(),
+                            jobConfig.influxOrg(),
+                            jobConfig.influxHealthBucket(),
+                            jobConfig.influxToken(),
+                            1,
+                            jobConfig.influxFlushMs()))
+                    .name("influxdb-pipeline-health-sink");
+        }
 
         outputs.alerts()
                 .sinkTo(new AlertLoggingSink())
@@ -204,6 +216,15 @@ public final class CryptoAnomalyMonitorJob {
                             jobConfig.mysqlBatchSize(),
                             jobConfig.mysqlFlushMs()))
                     .name("mysql-alert-sink");
+        }
+
+        if (jobConfig.webhookUrl() != null && !jobConfig.webhookUrl().isBlank()) {
+            outputs.alerts()
+                    .sinkTo(new WebhookNotificationSink(
+                            jobConfig.webhookUrl(),
+                            jobConfig.webhookRateLimitPerMinute(),
+                            jobConfig.webhookTimeoutMs()))
+                    .name("webhook-notification-sink");
         }
 
         env.execute("crypto-anomaly-monitor");

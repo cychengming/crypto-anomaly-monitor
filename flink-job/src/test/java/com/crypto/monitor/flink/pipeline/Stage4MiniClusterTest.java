@@ -226,7 +226,8 @@ class Stage4MiniClusterTest {
                 0L,
                 a.isLateUpdated(),
                 a.isShouldNotify(),
-                a.getCooldownMs());
+                a.getCooldownMs(),
+                0L);
     }
 
     private record RunCapture(

@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.api.common.state.BroadcastState;
 import org.apache.flink.api.common.state.MapState;
@@ -22,6 +23,8 @@ import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.streaming.api.functions.co.KeyedBroadcastProcessFunction;
 import org.apache.flink.util.Collector;
 import org.apache.flink.util.OutputTag;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Evaluates Stage 1-4 anomaly rules per symbol using non-overlapping minute-boundary {@code MapState}
@@ -32,7 +35,9 @@ public class AdaptiveRuleEvaluationFunction
         extends KeyedBroadcastProcessFunction<String, WindowMetric, RuleDefinition, ThresholdAlert> {
 
     private static final long serialVersionUID = 1L;
+    private static final Logger LOG = LoggerFactory.getLogger(AdaptiveRuleEvaluationFunction.class);
     private static final long ONE_MINUTE_MS = 60_000L;
+    private static final long SKEW_LOG_INTERVAL_MS = 10_000L;
     private static final int FEATURE_SCALE = 8;
 
     public static final OutputTag<SymbolFeatureSnapshot> FEATURE_SNAPSHOT_TAG =
@@ -52,6 +57,11 @@ public class AdaptiveRuleEvaluationFunction
 
     private transient MapState<Long, MinuteSummary> minuteSummaries;
     private transient Map<String, RuleDefinition> fallbackRules;
+    private transient int subtaskIndex;
+    private transient long evaluatedWindows;
+    private transient long evaluatedTrades;
+    private transient long lastSkewLogMs;
+    private transient Map<String, Long> symbolEvaluatedTrades;
 
     public AdaptiveRuleEvaluationFunction(
             RuleSnapshotLoader fallbackLoader,
@@ -72,6 +82,7 @@ public class AdaptiveRuleEvaluationFunction
 
     @Override
     public void open(OpenContext openContext) throws Exception {
+        this.subtaskIndex = getRuntimeContext().getTaskInfo().getIndexOfThisSubtask();
         this.minuteSummaries = getRuntimeContext().getMapState(
                 new MapStateDescriptor<>(
                         "minute-boundary-summaries",
@@ -79,6 +90,17 @@ public class AdaptiveRuleEvaluationFunction
                         TypeInformation.of(MinuteSummary.class)));
         Map<String, RuleDefinition> loaded = fallbackLoader.loadInitialRules();
         this.fallbackRules = loaded == null ? new HashMap<>() : new HashMap<>(loaded);
+        this.evaluatedWindows = 0L;
+        this.evaluatedTrades = 0L;
+        this.lastSkewLogMs = System.currentTimeMillis();
+        this.symbolEvaluatedTrades = new HashMap<>();
+    }
+
+    @Override
+    public void close() {
+        if (evaluatedWindows > 0) {
+            logKeyedSkew(true);
+        }
     }
 
     @Override
@@ -103,6 +125,15 @@ public class AdaptiveRuleEvaluationFunction
             Collector<ThresholdAlert> out) throws Exception {
         if (metric == null || metric.getSymbol() == null) {
             return;
+        }
+
+        evaluatedWindows++;
+        evaluatedTrades += metric.getTradeCount();
+        symbolEvaluatedTrades.merge(metric.getSymbol(), metric.getTradeCount(), Long::sum);
+        long nowWallMs = System.currentTimeMillis();
+        if (nowWallMs - lastSkewLogMs >= SKEW_LOG_INTERVAL_MS) {
+            logKeyedSkew(false);
+            lastSkewLogMs = nowWallMs;
         }
 
         long windowEnd = metric.getWindowEnd();
@@ -189,6 +220,23 @@ public class AdaptiveRuleEvaluationFunction
         if (volumeTrigger != null) {
             out.collect(volumeTrigger.toAlert(metric, severity, detectedAt, pinnedRuleVersion));
         }
+    }
+
+    private void logKeyedSkew(boolean closing) {
+        String topSymbols = symbolEvaluatedTrades.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder())
+                        .thenComparing(Map.Entry.comparingByKey()))
+                .limit(5)
+                .map(e -> e.getKey() + "=" + e.getValue())
+                .collect(Collectors.joining(", "));
+        LOG.info(
+                "[KEYED_SKEW{}] subtask={} windows={} windowTradesSum={} distinctSymbols={} topSymbols=[{}]",
+                closing ? "_FINAL" : "",
+                subtaskIndex,
+                evaluatedWindows,
+                evaluatedTrades,
+                symbolEvaluatedTrades.size(),
+                topSymbols);
     }
 
     private BigDecimal computeVolumeBaselineMean(List<MinuteSummary> priorMinutes) {
@@ -399,7 +447,8 @@ public class AdaptiveRuleEvaluationFunction
                     detectedAt,
                     false,
                     true,
-                    rule.getCooldownMs());
+                    rule.getCooldownMs(),
+                    metric.getWindowTriggerTime());
         }
     }
 }

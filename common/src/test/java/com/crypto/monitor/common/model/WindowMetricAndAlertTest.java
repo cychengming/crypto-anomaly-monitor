@@ -54,6 +54,7 @@ class WindowMetricAndAlertTest {
         alert.setLateUpdated(true);
         alert.setShouldNotify(false);
         alert.setCooldownMs(45000L);
+        alert.setWindowTriggerTime(1735100062050L);
 
         String json = objectMapper.writeValueAsString(alert);
         ThresholdAlert restored = objectMapper.readValue(json, ThresholdAlert.class);
@@ -64,6 +65,7 @@ class WindowMetricAndAlertTest {
         assertThat(restored.isLateUpdated()).isTrue();
         assertThat(restored.isShouldNotify()).isFalse();
         assertThat(restored.getCooldownMs()).isEqualTo(45000L);
+        assertThat(restored.getWindowTriggerTime()).isEqualTo(1735100062050L);
     }
 
     @Test

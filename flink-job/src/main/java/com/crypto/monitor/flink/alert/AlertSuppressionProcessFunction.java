@@ -1,12 +1,17 @@
 package com.crypto.monitor.flink.alert;
 
 import com.crypto.monitor.common.model.ThresholdAlert;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.apache.flink.api.common.functions.OpenContext;
 import org.apache.flink.api.common.state.ValueState;
 import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
 import org.apache.flink.util.Collector;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Event-time repeat suppression keyed by {@code (symbol, ruleName)}.
@@ -21,9 +26,17 @@ import org.apache.flink.util.Collector;
 public class AlertSuppressionProcessFunction extends KeyedProcessFunction<String, ThresholdAlert, ThresholdAlert> {
 
     private static final long serialVersionUID = 1L;
+    private static final Logger LOG = LoggerFactory.getLogger(AlertSuppressionProcessFunction.class);
+    private static final long SUMMARY_INTERVAL_MS = 10_000L;
 
     private final long cooldownMs;
+    private transient int subtaskIndex;
     private transient ValueState<AlertSuppressionState> state;
+    private transient long preCount;
+    private transient long postCount;
+    private transient long lateUpdateCount;
+    private transient long lastSummaryMs;
+    private transient Map<String, long[]> byRuleCounts;
 
     public AlertSuppressionProcessFunction(long cooldownMs) {
         if (cooldownMs < 0) {
@@ -34,8 +47,14 @@ public class AlertSuppressionProcessFunction extends KeyedProcessFunction<String
 
     @Override
     public void open(OpenContext openContext) {
+        this.subtaskIndex = getRuntimeContext().getTaskInfo().getIndexOfThisSubtask();
         this.state = getRuntimeContext().getState(
                 new ValueStateDescriptor<>("alert-suppression-state", AlertSuppressionState.class));
+        this.preCount = 0L;
+        this.postCount = 0L;
+        this.lateUpdateCount = 0L;
+        this.lastSummaryMs = System.currentTimeMillis();
+        this.byRuleCounts = new HashMap<>();
     }
 
     @Override
@@ -43,10 +62,18 @@ public class AlertSuppressionProcessFunction extends KeyedProcessFunction<String
         if (alert == null) {
             return;
         }
+        preCount++;
+        String ruleName = alert.getRuleName() != null ? alert.getRuleName() : "UNKNOWN";
+        long[] ruleCounters = byRuleCounts.computeIfAbsent(ruleName, ignored -> new long[3]);
+        ruleCounters[0]++;
+
         AlertSuppressionState current = state.value();
         if (current == null) {
             state.update(new AlertSuppressionState(alert.getWindowEnd(), alert.getSeverity(), 0L));
+            postCount++;
+            ruleCounters[1]++;
             out.collect(copyWithFlags(alert, false, true));
+            maybeLogSummary();
             return;
         }
 
@@ -59,7 +86,12 @@ public class AlertSuppressionProcessFunction extends KeyedProcessFunction<String
                 current.setLastAlertSeverity(alert.getSeverity());
                 state.update(current);
             }
+            lateUpdateCount++;
+            postCount++;
+            ruleCounters[1]++;
+            ruleCounters[2]++;
             out.collect(copyWithFlags(alert, true, false));
+            maybeLogSummary();
             return;
         }
 
@@ -68,11 +100,47 @@ public class AlertSuppressionProcessFunction extends KeyedProcessFunction<String
         boolean escalated = severityRank(alert.getSeverity()) > severityRank(current.getLastAlertSeverity());
         if (elapsedMs >= effectiveCooldownMs || escalated) {
             state.update(new AlertSuppressionState(windowEnd, alert.getSeverity(), current.getSuppressedCount()));
+            postCount++;
+            ruleCounters[1]++;
             out.collect(copyWithFlags(alert, false, true));
         } else {
             current.setSuppressedCount(current.getSuppressedCount() + 1L);
             state.update(current);
         }
+        maybeLogSummary();
+    }
+
+    @Override
+    public void close() {
+        if (preCount > 0) {
+            logSummary(true);
+        }
+    }
+
+    private void maybeLogSummary() {
+        long now = System.currentTimeMillis();
+        if ((now - lastSummaryMs) >= SUMMARY_INTERVAL_MS || preCount == 1 || preCount % 10 == 0) {
+            logSummary(false);
+            lastSummaryMs = now;
+        }
+    }
+
+    private void logSummary(boolean closing) {
+        String breakdown = byRuleCounts.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .map(e -> e.getKey() + "(pre=" + e.getValue()[0]
+                        + ",post=" + e.getValue()[1]
+                        + ",late=" + e.getValue()[2] + ")")
+                .collect(Collectors.joining(", "));
+        LOG.info(
+                "[ALERT_SUPPRESSION{}] subtask={} pre={} post={} suppressed={} lateUpdates={} byRule=[{}]",
+                closing ? "_FINAL" : "",
+                subtaskIndex,
+                preCount,
+                postCount,
+                Math.max(0L, preCount - postCount),
+                lateUpdateCount,
+                breakdown);
     }
 
     private static ThresholdAlert copyWithFlags(ThresholdAlert source, boolean lateUpdated, boolean shouldNotify) {
@@ -90,7 +158,8 @@ public class AlertSuppressionProcessFunction extends KeyedProcessFunction<String
                 source.getDetectedAt(),
                 lateUpdated,
                 shouldNotify,
-                source.getCooldownMs());
+                source.getCooldownMs(),
+                source.getWindowTriggerTime());
     }
 
     static int severityRank(String severity) {

@@ -33,6 +33,7 @@ public record JobConfig(
         int baselineWarmupMinutes,
         int baselineHistoryMinutes,
         long alertCooldownMs,
+        boolean influxEnabled,
         String influxUrl,
         String influxOrg,
         String influxBucket,
@@ -49,7 +50,12 @@ public record JobConfig(
         boolean redisEnabled,
         String redisHost,
         int redisPort,
-        int redisTtlSeconds) implements Serializable {
+        int redisTtlSeconds,
+        int redisBatchSize,
+        long redisFlushMs,
+        String webhookUrl,
+        int webhookRateLimitPerMinute,
+        long webhookTimeoutMs) implements Serializable {
 
     public static JobConfig fromArgsAndEnv(String[] args) {
         String kafkaBootstrap = envOrDefault("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092");
@@ -80,6 +86,7 @@ public record JobConfig(
         int baselineWarmupMinutes = Integer.parseInt(envOrDefault("BASELINE_WARMUP_MINUTES", "5"));
         int baselineHistoryMinutes = Integer.parseInt(envOrDefault("BASELINE_HISTORY_MINUTES", "60"));
         long alertCooldownMs = Long.parseLong(envOrDefault("ALERT_COOLDOWN_MS", "60000"));
+        boolean influxEnabled = Boolean.parseBoolean(envOrDefault("INFLUXDB_ENABLED", "true"));
         String influxUrl = envOrDefault("INFLUXDB_URL", "http://localhost:8086");
         String influxOrg = envOrDefault("INFLUXDB_ORG", "crypto-monitor");
         String influxBucket = envOrDefault("INFLUXDB_METRICS_BUCKET", "window_metrics");
@@ -100,6 +107,12 @@ public record JobConfig(
         String redisHost = envOrDefault("REDIS_HOST", "localhost");
         int redisPort = Integer.parseInt(envOrDefault("REDIS_PORT", "6379"));
         int redisTtlSeconds = Integer.parseInt(envOrDefault("REDIS_TTL_SECONDS", "120"));
+        int redisBatchSize = Integer.parseInt(envOrDefault("REDIS_BATCH_SIZE", "50"));
+        long redisFlushMs = Long.parseLong(envOrDefault("REDIS_FLUSH_MS", "1000"));
+        String webhookUrl = envOrDefault("ALERT_WEBHOOK_URL", "");
+        int webhookRateLimitPerMinute = Integer.parseInt(
+                envOrDefault("ALERT_WEBHOOK_RATE_LIMIT_PER_MINUTE", "20"));
+        long webhookTimeoutMs = Long.parseLong(envOrDefault("ALERT_WEBHOOK_TIMEOUT_MS", "3000"));
 
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
@@ -195,6 +208,10 @@ public record JobConfig(
                 alertCooldownMs = Long.parseLong(arg.substring("--alert-cooldown-ms=".length()));
             } else if ("--alert-cooldown-ms".equals(arg) && i + 1 < args.length) {
                 alertCooldownMs = Long.parseLong(args[++i]);
+            } else if (arg.startsWith("--influx-enabled=")) {
+                influxEnabled = Boolean.parseBoolean(arg.substring("--influx-enabled=".length()));
+            } else if ("--influx-enabled".equals(arg) && i + 1 < args.length) {
+                influxEnabled = Boolean.parseBoolean(args[++i]);
             } else if (arg.startsWith("--influx-url=")) {
                 influxUrl = arg.substring("--influx-url=".length());
             } else if ("--influx-url".equals(arg) && i + 1 < args.length) {
@@ -263,6 +280,27 @@ public record JobConfig(
                 redisTtlSeconds = Integer.parseInt(arg.substring("--redis-ttl-seconds=".length()));
             } else if ("--redis-ttl-seconds".equals(arg) && i + 1 < args.length) {
                 redisTtlSeconds = Integer.parseInt(args[++i]);
+            } else if (arg.startsWith("--redis-batch-size=")) {
+                redisBatchSize = Integer.parseInt(arg.substring("--redis-batch-size=".length()));
+            } else if ("--redis-batch-size".equals(arg) && i + 1 < args.length) {
+                redisBatchSize = Integer.parseInt(args[++i]);
+            } else if (arg.startsWith("--redis-flush-ms=")) {
+                redisFlushMs = Long.parseLong(arg.substring("--redis-flush-ms=".length()));
+            } else if ("--redis-flush-ms".equals(arg) && i + 1 < args.length) {
+                redisFlushMs = Long.parseLong(args[++i]);
+            } else if (arg.startsWith("--webhook-url=")) {
+                webhookUrl = arg.substring("--webhook-url=".length());
+            } else if ("--webhook-url".equals(arg) && i + 1 < args.length) {
+                webhookUrl = args[++i];
+            } else if (arg.startsWith("--webhook-rate-limit-per-minute=")) {
+                webhookRateLimitPerMinute = Integer.parseInt(
+                        arg.substring("--webhook-rate-limit-per-minute=".length()));
+            } else if ("--webhook-rate-limit-per-minute".equals(arg) && i + 1 < args.length) {
+                webhookRateLimitPerMinute = Integer.parseInt(args[++i]);
+            } else if (arg.startsWith("--webhook-timeout-ms=")) {
+                webhookTimeoutMs = Long.parseLong(arg.substring("--webhook-timeout-ms=".length()));
+            } else if ("--webhook-timeout-ms".equals(arg) && i + 1 < args.length) {
+                webhookTimeoutMs = Long.parseLong(args[++i]);
             } else {
                 throw new IllegalArgumentException("Unknown or incomplete argument: " + arg);
             }
@@ -302,6 +340,7 @@ public record JobConfig(
                 baselineWarmupMinutes,
                 baselineHistoryMinutes,
                 alertCooldownMs,
+                influxEnabled,
                 influxUrl,
                 influxOrg,
                 influxBucket,
@@ -318,7 +357,12 @@ public record JobConfig(
                 redisEnabled,
                 redisHost,
                 redisPort,
-                redisTtlSeconds);
+                redisTtlSeconds,
+                redisBatchSize,
+                redisFlushMs,
+                webhookUrl,
+                webhookRateLimitPerMinute,
+                webhookTimeoutMs);
     }
 
     private static String envOrDefault(String key, String defaultValue) {

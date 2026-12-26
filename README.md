@@ -147,9 +147,10 @@ All accounts, cash, orders, and fills in Stage 6 are **simulated** (marked to re
 java -cp flink-job/target/flink-job-0.1.0-SNAPSHOT.jar com.crypto.monitor.flink.risk.PortfolioRiskJob \
   --kafka-bootstrap=localhost:9092 --starting-offsets=latest
 
-# 2. Loop 1 Synchronous Pre-Trade Risk Gateway (HTTP :8088)
+# 2. Loop 1 Pre-Trade Risk Gateway (HTTP :8088, Active-Active Redis Lua HA by default)
 java -jar risk-gateway/target/risk-gateway-0.1.0-SNAPSHOT.jar \
-  --mode=serve --port=8088 --kafka-bootstrap=localhost:9092
+  --mode=serve --port=8088 --kafka-bootstrap=localhost:9092 \
+  --ha-state-store=redis --http-threads=32 --audit-batch-size=100
 
 # 3. Optional Built-in Simulated Trader Traffic (--mode=simulate)
 java -jar risk-gateway/target/risk-gateway-0.1.0-SNAPSHOT.jar \
@@ -157,7 +158,8 @@ java -jar risk-gateway/target/risk-gateway-0.1.0-SNAPSHOT.jar \
 ```
 
 - **HTTP Endpoints**: `POST /api/v1/orders`, `POST /api/v1/orders/{id}/fill`, `POST /api/v1/orders/{id}/cancel`, `GET /api/v1/risk/accounts/{id}`, `POST /api/v1/risk/accounts/{id}/reset`, `GET /api/v1/market/latest/{symbol}`.
-- **Grafana**: Open **Simulated Portfolio Risk - Overview** at `http://localhost:3000` (`acct-steady`, `acct-noisy`, `acct-aggressive`). See [docs/stage6-simulated-risk-design.md](docs/stage6-simulated-risk-design.md).
+- **HA Hardening**: `risk-gateway` defaults to `--ha-state-store=redis` (atomic Redis Lua check-and-reserve + async batched MySQL audit writer), and Flink deduplicates `aggTradeId` per symbol so two Active-Active `collector` pods can run concurrently without double-counting. Pass `--ha-state-store=memory` for single-node in-memory mode. See [docs/stage6-simulated-risk-design.md](docs/stage6-simulated-risk-design.md) and [docs/ha-architecture.md](docs/ha-architecture.md).
+- **Grafana**: Open **Simulated Portfolio Risk - Overview** at `http://localhost:3000` (`acct-steady`, `acct-noisy`, `acct-aggressive`).
 
 ## Container Images (Docker / GKE)
 

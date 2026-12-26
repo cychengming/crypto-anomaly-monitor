@@ -22,7 +22,11 @@ public record RiskGatewayConfig(
         long reconcileIntervalMs,
         String gatewayUrl,
         long simIntervalMs,
-        String simScenario) {
+        String simScenario,
+        String haStateStore,
+        int auditBatchSize,
+        long auditFlushIntervalMs,
+        int httpThreads) {
 
     public static RiskGatewayConfig fromArgsAndEnv(String[] args) {
         String mode = envOrDefault("RISK_GATEWAY_MODE", "serve");
@@ -45,6 +49,10 @@ public record RiskGatewayConfig(
         String gatewayUrl = envOrDefault("RISK_GATEWAY_URL", "http://localhost:8088");
         long simIntervalMs = Long.parseLong(envOrDefault("RISK_SIM_INTERVAL_MS", "2000"));
         String simScenario = envOrDefault("RISK_SIM_SCENARIO", "mixed");
+        String haStateStore = envOrDefault("RISK_HA_STATE_STORE", "redis");
+        int auditBatchSize = Integer.parseInt(envOrDefault("RISK_AUDIT_BATCH_SIZE", "100"));
+        long auditFlushIntervalMs = Long.parseLong(envOrDefault("RISK_AUDIT_FLUSH_INTERVAL_MS", "50"));
+        int httpThreads = Integer.parseInt(envOrDefault("RISK_HTTP_THREADS", "32"));
 
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
@@ -104,6 +112,22 @@ public record RiskGatewayConfig(
                 simScenario = arg.substring("--sim-scenario=".length());
             } else if ("--sim-scenario".equals(arg) && i + 1 < args.length) {
                 simScenario = args[++i];
+            } else if (arg.startsWith("--ha-state-store=")) {
+                haStateStore = arg.substring("--ha-state-store=".length());
+            } else if ("--ha-state-store".equals(arg) && i + 1 < args.length) {
+                haStateStore = args[++i];
+            } else if (arg.startsWith("--audit-batch-size=")) {
+                auditBatchSize = Integer.parseInt(arg.substring("--audit-batch-size=".length()));
+            } else if ("--audit-batch-size".equals(arg) && i + 1 < args.length) {
+                auditBatchSize = Integer.parseInt(args[++i]);
+            } else if (arg.startsWith("--audit-flush-interval-ms=")) {
+                auditFlushIntervalMs = Long.parseLong(arg.substring("--audit-flush-interval-ms=".length()));
+            } else if ("--audit-flush-interval-ms".equals(arg) && i + 1 < args.length) {
+                auditFlushIntervalMs = Long.parseLong(args[++i]);
+            } else if (arg.startsWith("--http-threads=")) {
+                httpThreads = Integer.parseInt(arg.substring("--http-threads=".length()));
+            } else if ("--http-threads".equals(arg) && i + 1 < args.length) {
+                httpThreads = Integer.parseInt(args[++i]);
             } else {
                 throw new IllegalArgumentException("Unknown or incomplete argument: " + arg);
             }
@@ -126,7 +150,11 @@ public record RiskGatewayConfig(
                 reconcileIntervalMs,
                 gatewayUrl,
                 simIntervalMs,
-                simScenario.trim());
+                simScenario.trim(),
+                haStateStore.trim(),
+                auditBatchSize,
+                auditFlushIntervalMs,
+                httpThreads);
     }
 
     private static String envOrDefault(String key, String defaultValue) {

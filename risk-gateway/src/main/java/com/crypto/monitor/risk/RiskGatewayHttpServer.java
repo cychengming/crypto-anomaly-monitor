@@ -31,11 +31,20 @@ public final class RiskGatewayHttpServer implements AutoCloseable {
             PreTradeRiskEngine engine,
             MarkPriceProvider markPriceProvider,
             ControlStateStore controlStateStore) throws IOException {
+        this(port, engine, markPriceProvider, controlStateStore, 32);
+    }
+
+    public RiskGatewayHttpServer(
+            int port,
+            PreTradeRiskEngine engine,
+            MarkPriceProvider markPriceProvider,
+            ControlStateStore controlStateStore,
+            int httpThreads) throws IOException {
         this.engine = engine;
         this.markPriceProvider = markPriceProvider;
         this.controlStateStore = controlStateStore;
-        this.server = HttpServer.create(new InetSocketAddress(port), 64);
-        this.server.setExecutor(Executors.newFixedThreadPool(8));
+        this.server = HttpServer.create(new InetSocketAddress(port), 256);
+        this.server.setExecutor(Executors.newFixedThreadPool(Math.max(4, httpThreads)));
 
         server.createContext("/health", this::handleHealth);
         server.createContext("/api/v1/orders", this::handleOrders);

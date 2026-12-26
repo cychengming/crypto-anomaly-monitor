@@ -74,7 +74,7 @@ public final class MySqlRiskAuditStore implements RiskAuditStore {
     }
 
     @Override
-    public synchronized void appendAudit(
+    public void appendAudit(
             String auditType,
             String accountId,
             String orderId,

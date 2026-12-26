@@ -38,28 +38,38 @@ public final class RiskGatewayApplication {
         }
 
         JedisPoolConfig poolConfig = new JedisPoolConfig();
-        poolConfig.setMaxTotal(16);
+        poolConfig.setMaxTotal(64);
+        poolConfig.setMaxIdle(32);
+
         try (JedisPool jedisPool = new JedisPool(poolConfig, config.redisHost(), config.redisPort(), 5000);
              KafkaRiskEventPublisher eventPublisher = new KafkaRiskEventPublisher(
                      config.kafkaBootstrap(),
                      config.ordersTopic(),
                      config.fillsTopic(),
-                     config.commandsTopic())) {
+                     config.commandsTopic());
+             AsyncBatchedRiskAuditStore auditStore = new AsyncBatchedRiskAuditStore(
+                     config.mysqlUrl(),
+                     config.mysqlUser(),
+                     config.mysqlPassword(),
+                     config.auditBatchSize(),
+                     config.auditFlushIntervalMs())) {
 
             RedisMarkPriceProvider markProvider = new RedisMarkPriceProvider(jedisPool, config.maxMarkAgeMs());
             RedisControlStateStore controlStore = new RedisControlStateStore(jedisPool);
-            MySqlRiskAuditStore auditStore = new MySqlRiskAuditStore(
-                    config.mysqlUrl(), config.mysqlUser(), config.mysqlPassword());
 
             Map<String, AccountRiskLimits> accounts = auditStore.loadAccounts();
             LOG.info("Loaded {} simulated risk account(s) from MySQL", accounts.size());
 
+            OmsStateStore omsStateStore = "memory".equalsIgnoreCase(config.haStateStore())
+                    ? new InMemoryOmsStateStore(accounts, markProvider, controlStore)
+                    : new RedisLuaOmsStateStore(jedisPool, markProvider, config.maxMarkAgeMs(), accounts.keySet());
+
             try (PreTradeRiskEngine engine = new PreTradeRiskEngine(
-                    accounts, markProvider, controlStore, auditStore, eventPublisher, config.autoFillDelayMs());
+                    accounts, controlStore, auditStore, eventPublisher, omsStateStore, config.autoFillDelayMs());
                  RiskCommandListener commandListener = new RiskCommandListener(
                          config.kafkaBootstrap(), config.commandsTopic(), engine);
                  RiskGatewayHttpServer httpServer = new RiskGatewayHttpServer(
-                         config.port(), engine, markProvider, controlStore)) {
+                         config.port(), engine, markProvider, controlStore, config.httpThreads())) {
 
                 Thread cmdThread = new Thread(commandListener, "risk-command-listener");
                 cmdThread.setDaemon(true);
@@ -95,8 +105,12 @@ public final class RiskGatewayApplication {
                 }, "risk-gateway-shutdown"));
 
                 LOG.info(
-                        "RiskGateway HTTP server listening on port {} (maxMarkAgeMs={}, autoFillDelayMs={}, reconcileIntervalMs={})",
+                        "RiskGateway HTTP server listening on port {} (haStateStore={}, httpThreads={}, auditBatchSize={}, auditFlushIntervalMs={}, maxMarkAgeMs={}, autoFillDelayMs={}, reconcileIntervalMs={})",
                         httpServer.getPort(),
+                        config.haStateStore(),
+                        config.httpThreads(),
+                        config.auditBatchSize(),
+                        config.auditFlushIntervalMs(),
                         config.maxMarkAgeMs(),
                         config.autoFillDelayMs(),
                         config.reconcileIntervalMs());

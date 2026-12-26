@@ -109,13 +109,17 @@ Keep all Services `ClusterIP` (no public LoadBalancer).
 
 ## Phase 4: Deploy `collector` & `flink-job` (Flink Kubernetes Operator)
 
-1. **Collector `Deployment`**:
+1. **Collector `Deployment` (Active-Active HA)**:
    - Image: `asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/collector:v1`
+   - `replicas: 2` — Flink's `AggTradeDeduplicationFunction` deduplicates by `aggTradeId` per symbol so two active collectors provide A/B feed redundancy without double-counting volume or trade count.
    - Env: `KAFKA_BOOTSTRAP_SERVERS=kafka:29092`, `BINANCE_SYMBOLS=BTCUSDT,ETHUSDT` (no proxy needed in `asia-southeast1`).
-2. **Install Flink Kubernetes Operator** via Helm into `flink-operator` namespace.
-3. **Apply `FlinkDeployment` CRD**:
+2. **Risk Gateway `Deployment` (Stateless Active-Active HA)**:
+   - Run `replicas: 2+` with `--ha-state-store=redis` (atomic Redis Lua OMS reservation/fill/cancel + async batched MySQL audit store) behind a standard ClusterIP `Service`.
+3. **Install Flink Kubernetes Operator** via Helm into `flink-operator` namespace.
+4. **Apply `FlinkDeployment` CRD**:
    - `image`: `asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/flink-job:v1`
    - `serviceAccount: flink-sa`
+   - `jobManager.replicas: 2` (Kubernetes HA leader election via ConfigMaps/Leases)
    - `flinkConfiguration`:
      - `state.checkpoints.dir: gs://<PROJECT>-flink-state/checkpoints`
      - `state.savepoints.dir: gs://<PROJECT>-flink-state/savepoints`
@@ -123,6 +127,8 @@ Keep all Services `ClusterIP` (no public LoadBalancer).
      - `high-availability.storageDir: gs://<PROJECT>-flink-state/ha`
    - `job.jarURI: local:///opt/flink/usrlib/flink-job.jar`
    - `args`: `--kafka-bootstrap=kafka:29092`, `--starting-offsets=committed-latest`, `--influx-url=http://influxdb:8086`, `--influx-token=$(INFLUXDB_TOKEN)`.
+
+See [docs/ha-architecture.md](ha-architecture.md) for the full service-level HA design.
 
 **Concepts learned**: Kubernetes Operators & CRDs, Flink Native Kubernetes HA, and GCS-backed incremental checkpointing.
 

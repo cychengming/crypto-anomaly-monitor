@@ -8,6 +8,7 @@ import com.crypto.monitor.common.model.ThresholdAlert;
 import com.crypto.monitor.common.model.WindowMetric;
 import com.crypto.monitor.flink.alert.AlertSuppressionProcessFunction;
 import com.crypto.monitor.flink.config.JobConfig;
+import com.crypto.monitor.flink.dedup.AggTradeDeduplicationFunction;
 import com.crypto.monitor.flink.metrics.ThroughputAndSkewMonitor;
 import com.crypto.monitor.flink.rules.AdaptiveRuleEvaluationFunction;
 import com.crypto.monitor.flink.rules.RuleSnapshotLoader;
@@ -122,6 +123,9 @@ public final class CryptoAnomalyPipeline {
                 .name("filter-valid-trades")
                 .map(new ThroughputAndSkewMonitor())
                 .name("throughput-and-skew-monitor")
+                .keyBy(AggTradeEvent::getSymbol)
+                .process(new AggTradeDeduplicationFunction())
+                .name("dedup-agg-trades")
                 .keyBy(AggTradeEvent::getSymbol)
                 .window(SlidingEventTimeWindows.of(Duration.ofMinutes(1), Duration.ofSeconds(10)))
                 .allowedLateness(allowedLateness)

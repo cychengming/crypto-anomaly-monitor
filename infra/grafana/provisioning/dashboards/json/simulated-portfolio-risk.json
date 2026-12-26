@@ -15,6 +15,181 @@
       },
       "fieldConfig": {
         "defaults": {
+          "color": { "mode": "thresholds" },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null }
+            ]
+          },
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "id": 10,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "influxdb", "uid": "influxdb-crypto-monitor" },
+          "query": "from(bucket: \"portfolio_risk\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"portfolio_risk\" and r.account_id == \"${account}\")\n  |> filter(fn: (r) => r._field == \"equity\")\n  |> group(columns: [\"_field\"])\n  |> last()\n  |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Current Equity — ${account}",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-crypto-monitor"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 0 }
+            ]
+          },
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "id": 11,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "influxdb", "uid": "influxdb-crypto-monitor" },
+          "query": "from(bucket: \"portfolio_risk\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"portfolio_risk\" and r.account_id == \"${account}\")\n  |> filter(fn: (r) => r._field == \"realized_pnl\" or r._field == \"unrealized_pnl\")\n  |> group(columns: [\"account_id\", \"_field\"])\n  |> last()\n  |> group(columns: [\"account_id\"])\n  |> pivot(rowKey: [\"account_id\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> map(fn: (r) => ({ _time: now(), _value: (if exists r.realized_pnl then r.realized_pnl else 0.0) + (if exists r.unrealized_pnl then r.unrealized_pnl else 0.0) }))\n  |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Total Net PnL — ${account}",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-crypto-monitor"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 0 }
+            ]
+          },
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "id": 12,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "influxdb", "uid": "influxdb-crypto-monitor" },
+          "query": "from(bucket: \"portfolio_risk\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"portfolio_risk\" and r.account_id == \"${account}\")\n  |> filter(fn: (r) => r._field == \"realized_pnl\")\n  |> group(columns: [\"_field\"])\n  |> last()\n  |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Realized PnL (Locked) — ${account}",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-crypto-monitor"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 0 }
+            ]
+          },
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "id": 13,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": { "type": "influxdb", "uid": "influxdb-crypto-monitor" },
+          "query": "from(bucket: \"portfolio_risk\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"portfolio_risk\" and r.account_id == \"${account}\")\n  |> filter(fn: (r) => r._field == \"unrealized_pnl\")\n  |> group(columns: [\"_field\"])\n  |> last()\n  |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Unrealized PnL (Floating) — ${account}",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-crypto-monitor"
+      },
+      "fieldConfig": {
+        "defaults": {
           "color": { "mode": "palette-classic" },
           "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 10 },
           "decimals": 2,
@@ -22,16 +197,24 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
       "id": 1,
+      "options": {
+        "legend": {
+          "calcs": ["lastNotNull"],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
       "targets": [
         {
           "datasource": { "type": "influxdb", "uid": "influxdb-crypto-monitor" },
-          "query": "from(bucket: \"portfolio_risk\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"portfolio_risk\")\n  |> filter(fn: (r) => r.account_id == \"${account}\")\n  |> filter(fn: (r) => r._field == \"equity\" or r._field == \"peak_equity\" or r._field == \"cash_balance\")\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)",
+          "query": "from(bucket: \"portfolio_risk\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"portfolio_risk\" and r.account_id == \"${account}\")\n  |> filter(fn: (r) => r._field == \"equity\" or r._field == \"peak_equity\")\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)",
           "refId": "A"
         }
       ],
-      "title": "Simulated Account Equity & Cash — ${account}",
+      "title": "Simulated Account Equity & Peak Equity — ${account}",
       "type": "timeseries"
     },
     {
@@ -42,22 +225,43 @@
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "palette-classic" },
-          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 15 },
+          "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 12 },
           "decimals": 2,
           "unit": "currencyUSD"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "total_pnl" },
+            "properties": [
+              { "id": "custom.lineWidth", "value": 3 },
+              { "id": "color", "value": { "fixedColor": "super-light-yellow", "mode": "fixed" } }
+            ]
+          }
+        ]
       },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
       "id": 2,
+      "options": {
+        "legend": {
+          "calcs": ["lastNotNull"],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
       "targets": [
         {
           "datasource": { "type": "influxdb", "uid": "influxdb-crypto-monitor" },
-          "query": "from(bucket: \"portfolio_risk\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"portfolio_risk\")\n  |> filter(fn: (r) => r.account_id == \"${account}\")\n  |> filter(fn: (r) => r._field == \"realized_pnl\" or r._field == \"unrealized_pnl\")\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)",
+          "query": "from(bucket: \"portfolio_risk\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"portfolio_risk\" and r.account_id == \"${account}\")\n  |> filter(fn: (r) => r._field == \"realized_pnl\" or r._field == \"unrealized_pnl\")\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
           "refId": "A"
+        },
+        {
+          "datasource": { "type": "influxdb", "uid": "influxdb-crypto-monitor" },
+          "query": "from(bucket: \"portfolio_risk\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"portfolio_risk\" and r.account_id == \"${account}\")\n  |> filter(fn: (r) => r._field == \"realized_pnl\" or r._field == \"unrealized_pnl\")\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n  |> group()\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> map(fn: (r) => ({ _time: r._time, _field: \"total_pnl\", _value: (if exists r.realized_pnl then r.realized_pnl else 0.0) + (if exists r.unrealized_pnl then r.unrealized_pnl else 0.0) }))\n  |> group(columns: [\"_field\"])\n  |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
+          "refId": "B"
         }
       ],
-      "title": "Realized vs. Unrealized PnL — ${account}",
+      "title": "Total, Realized & Unrealized PnL — ${account}",
       "type": "timeseries"
     },
     {
@@ -74,12 +278,12 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
       "id": 3,
       "targets": [
         {
           "datasource": { "type": "influxdb", "uid": "influxdb-crypto-monitor" },
-          "query": "from(bucket: \"portfolio_risk\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"portfolio_risk\")\n  |> filter(fn: (r) => r.account_id == \"${account}\")\n  |> filter(fn: (r) => r._field == \"drawdown_pct\" or r._field == \"margin_utilization\")\n  |> map(fn: (r) => ({ r with _value: r._value * 100.0 }))\n  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)",
+          "query": "from(bucket: \"portfolio_risk\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"portfolio_risk\" and r.account_id == \"${account}\")\n  |> filter(fn: (r) => r._field == \"drawdown_pct\" or r._field == \"margin_utilization\")\n  |> group(columns: [\"_field\"])\n  |> map(fn: (r) => ({ r with _value: r._value * 100.0 }))\n  |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)",
           "refId": "A"
         }
       ],
@@ -100,21 +304,24 @@
         },
         "overrides": []
       },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
       "id": 4,
       "targets": [
         {
           "datasource": { "type": "influxdb", "uid": "influxdb-crypto-monitor" },
-          "query": "from(bucket: \"portfolio_risk\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"portfolio_risk\")\n  |> filter(fn: (r) => r.account_id == \"${account}\")\n  |> filter(fn: (r) => r._field == \"gross_exposure\" or r._field == \"net_exposure\")\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)",
+          "query": "from(bucket: \"portfolio_risk\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"portfolio_risk\" and r.account_id == \"${account}\")\n  |> filter(fn: (r) => r._field == \"gross_exposure\" or r._field == \"net_exposure\" or r._field == \"cash_balance\")\n  |> group(columns: [\"_field\"])\n  |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)",
           "refId": "A"
         }
       ],
-      "title": "Gross vs. Net Exposure — ${account}",
+      "title": "Gross Exposure, Net Exposure & Cash Balance — ${account}",
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "mysql", "uid": "mysql-crypto-monitor" },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": {
+        "type": "mysql",
+        "uid": "mysql-crypto-monitor"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
       "id": 5,
       "targets": [
         {
@@ -129,8 +336,11 @@
       "type": "table"
     },
     {
-      "datasource": { "type": "mysql", "uid": "mysql-crypto-monitor" },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": {
+        "type": "mysql",
+        "uid": "mysql-crypto-monitor"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
       "id": 6,
       "targets": [
         {
@@ -172,5 +382,5 @@
   "timezone": "browser",
   "title": "Simulated Portfolio Risk - Overview",
   "uid": "simulated-portfolio-risk",
-  "version": 1
+  "version": 2
 }

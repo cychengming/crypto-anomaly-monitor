@@ -8,7 +8,18 @@ import com.crypto.monitor.common.model.RuleDefinition;
 import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
 import com.crypto.monitor.common.model.ThresholdAlert;
 import com.crypto.monitor.common.model.WindowMetric;
+import com.crypto.monitor.common.risk.AccountRiskLimits;
+import com.crypto.monitor.common.risk.MarkPriceTick;
+import com.crypto.monitor.common.risk.PortfolioRiskEvent;
+import com.crypto.monitor.common.risk.PortfolioRiskSnapshot;
+import com.crypto.monitor.common.risk.RiskCommandEvent;
+import com.crypto.monitor.common.risk.RiskControlState;
+import com.crypto.monitor.common.risk.SimulatedFillEvent;
+import com.crypto.monitor.common.risk.SimulatedOrderEvent;
 import com.crypto.monitor.flink.alert.AlertSuppressionState;
+import com.crypto.monitor.flink.risk.AccountPortfolioState;
+import com.crypto.monitor.flink.risk.AccountPositionEntry;
+import com.crypto.monitor.flink.risk.PortfolioInputEvent;
 import com.crypto.monitor.flink.rules.MinuteSummary;
 import com.crypto.monitor.flink.window.TradeWindowAccumulator;
 import java.math.BigDecimal;
@@ -155,6 +166,39 @@ class AggTradeEventSerializationTest {
                 new BigDecimal("96550.00000000"),
                 151L);
         assertPojoRoundTrip(MinuteSummary.class, minuteSummary);
+
+        // Stage 6 Simulated Risk POJOs
+        assertPojoRoundTrip(AccountRiskLimits.class, AccountRiskLimits.defaultFor("acct-steady"));
+        assertPojoRoundTrip(SimulatedOrderEvent.class, new SimulatedOrderEvent(
+                "ord-1", "acct-steady", "BTCUSDT", "BUY", "MARKET",
+                new BigDecimal("0.25"), null, new BigDecimal("50000"),
+                "PENDING", null, false, 1735100000000L));
+        SimulatedFillEvent fillEvent = new SimulatedFillEvent(
+                "exec-1", "ord-1", "acct-steady", "BTCUSDT", "BUY",
+                new BigDecimal("0.25"), new BigDecimal("50000"), BigDecimal.ZERO, 1735100001000L);
+        assertPojoRoundTrip(SimulatedFillEvent.class, fillEvent);
+        assertPojoRoundTrip(MarkPriceTick.class, new MarkPriceTick("BTCUSDT", new BigDecimal("50100"), 1735100002000L));
+        RiskCommandEvent cmdEvent = new RiskCommandEvent(
+                "cmd-1", "acct-steady", RiskCommandEvent.CMD_CANCEL_ALL, RiskControlState.HALTED,
+                "Drawdown", "flink", 1735100003000L);
+        assertPojoRoundTrip(RiskCommandEvent.class, cmdEvent);
+        AccountPositionEntry posEntry = new AccountPositionEntry(
+                "BTCUSDT", new BigDecimal("0.25"), new BigDecimal("50000"));
+        assertPojoRoundTrip(AccountPositionEntry.class, posEntry);
+        assertPojoRoundTrip(AccountPortfolioState.class, new AccountPortfolioState(
+                "acct-steady", new BigDecimal("87500"), BigDecimal.ZERO, new BigDecimal("100000"),
+                RiskControlState.ACTIVE, false, new AccountPositionEntry[]{posEntry}));
+        assertPojoRoundTrip(PortfolioInputEvent.class, PortfolioInputEvent.fromFill(fillEvent));
+        assertPojoRoundTrip(PortfolioInputEvent.class, PortfolioInputEvent.fromCommand(cmdEvent));
+        assertPojoRoundTrip(PortfolioRiskSnapshot.class, new PortfolioRiskSnapshot(
+                "acct-steady", 1735100002000L, new BigDecimal("87500"), new BigDecimal("100025"),
+                new BigDecimal("100025"), BigDecimal.ZERO, new BigDecimal("25"),
+                new BigDecimal("12525"), new BigDecimal("12525"), new BigDecimal("1252.5"),
+                new BigDecimal("0.0125"), BigDecimal.ZERO, RiskControlState.ACTIVE, "BTCUSDT:0.25"));
+        assertPojoRoundTrip(PortfolioRiskEvent.class, new PortfolioRiskEvent(
+                "acct-steady", "RISK_WARN", RiskControlState.ACTIVE,
+                new BigDecimal("0.025"), new BigDecimal("0.5"), new BigDecimal("97500"),
+                "Approaching drawdown", 1735100004000L));
     }
 
     private static <T> void assertPojoRoundTrip(Class<T> clazz, T original) throws Exception {

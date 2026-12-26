@@ -19,7 +19,7 @@ import org.slf4j.LoggerFactory;
 /**
  * Shared batched InfluxDB 2.x Line Protocol {@link SinkWriter} with bounded exponential retry.
  */
-final class InfluxLineBatchWriter<T> implements SinkWriter<T> {
+public final class InfluxLineBatchWriter<T> implements SinkWriter<T> {
 
     private static final Logger LOG = LoggerFactory.getLogger(InfluxLineBatchWriter.class);
     private static final int MAX_ATTEMPTS = 4;
@@ -35,7 +35,7 @@ final class InfluxLineBatchWriter<T> implements SinkWriter<T> {
     private final List<String> buffer;
     private long lastFlushMs;
 
-    InfluxLineBatchWriter(
+    public InfluxLineBatchWriter(
             String influxUrl,
             String org,
             String bucket,
@@ -57,17 +57,17 @@ final class InfluxLineBatchWriter<T> implements SinkWriter<T> {
         this.lastFlushMs = System.currentTimeMillis();
     }
 
-    static URI buildWriteUri(String influxUrl, String org, String bucket) {
+    public static URI buildWriteUri(String influxUrl, String org, String bucket) {
         String encodedOrg = URLEncoder.encode(org, StandardCharsets.UTF_8);
         String encodedBucket = URLEncoder.encode(bucket, StandardCharsets.UTF_8);
         return URI.create(influxUrl + "/api/v2/write?org=" + encodedOrg + "&bucket=" + encodedBucket + "&precision=ms");
     }
 
-    static String stripTrailingSlash(String value) {
+    public static String stripTrailingSlash(String value) {
         return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
     }
 
-    static String requireNonBlank(String value, String field) {
+    public static String requireNonBlank(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(field + " must not be blank");
         }

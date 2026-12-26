@@ -2,6 +2,7 @@ package com.crypto.monitor.flink.sink;
 
 import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.WindowMetric;
+import com.crypto.monitor.common.risk.PortfolioRiskSnapshot;
 import java.math.BigDecimal;
 
 /**
@@ -50,6 +51,26 @@ public final class InfluxLineProtocolEncoder {
             sb.append("late_count=0i");
         }
         sb.append(' ').append(event.getEventTime());
+        return sb.toString();
+    }
+
+    public static String encodePortfolioRisk(PortfolioRiskSnapshot snap) {
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("portfolio_risk");
+        sb.append(",account_id=").append(escapeTagValue(snap.getAccountId()));
+        sb.append(",control_state=").append(escapeTagValue(snap.getControlState()));
+        sb.append(' ');
+        appendDecimalField(sb, "cash_balance", snap.getCashBalance()).append(',');
+        appendDecimalField(sb, "equity", snap.getEquity()).append(',');
+        appendDecimalField(sb, "peak_equity", snap.getPeakEquity()).append(',');
+        appendDecimalField(sb, "realized_pnl", snap.getRealizedPnl()).append(',');
+        appendDecimalField(sb, "unrealized_pnl", snap.getUnrealizedPnl()).append(',');
+        appendDecimalField(sb, "gross_exposure", snap.getGrossExposure()).append(',');
+        appendDecimalField(sb, "net_exposure", snap.getNetExposure()).append(',');
+        appendDecimalField(sb, "maintenance_margin", snap.getMaintenanceMargin()).append(',');
+        appendDecimalField(sb, "margin_utilization", snap.getMarginUtilization()).append(',');
+        appendDecimalField(sb, "drawdown_pct", snap.getDrawdownPct());
+        sb.append(' ').append(snap.getEventTime());
         return sb.toString();
     }
 

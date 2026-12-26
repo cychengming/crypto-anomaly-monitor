@@ -2,7 +2,7 @@
 
 Real-time cryptocurrency market anomaly monitoring system built with Java 21, Apache Kafka (KRaft), Apache Flink 2.x, InfluxDB 2.x, and Grafana.
 
-See [docs/design-report.md](docs/design-report.md) for the full architecture, state design, failure-handling analysis, and staged roadmap, [docs/gke-migration-plan.md](docs/gke-migration-plan.md) for the Hybrid GKE deployment plan, and [docs/stage5-benchmarks.md](docs/stage5-benchmarks.md) for Stage 5 multi-symbol & replay measurements.
+See [docs/design-report.md](docs/design-report.md) for the full architecture, state design, failure-handling analysis, and staged roadmap, [docs/stage5-benchmarks.md](docs/stage5-benchmarks.md) for Stage 5 multi-symbol & replay measurements, [docs/stage6-simulated-risk-design.md](docs/stage6-simulated-risk-design.md) for the optional Simulated Portfolio Risk extension, and [docs/gke-migration-plan.md](docs/gke-migration-plan.md) for the Hybrid GKE deployment plan.
 
 ## Pinned Toolchain & Services (Stage 0)
 
@@ -23,6 +23,7 @@ See [docs/design-report.md](docs/design-report.md) for the full architecture, st
 - `collector` — Binance Spot WebSocket/REST ingestion (`--mode=collect` streams `@aggTrade` into Kafka `agg-trades` with gap backfill, 24h rollover, feed-lag percentiles, and stale-feed telemetry; `--mode=check` verifies Stage 0 connectivity; `--mode=replay` replays recorded `agg-trades` slices into `agg-trades-replay` at `10x`/`50x`/`max` speed).
 - `flink-job` — Apache Flink 2.3.1 stream-processing job (checkpointed Kafka `agg-trades` + compacted `rule-changes` -> 1m/10s sliding windows with `allowedLateness` -> minute-boundary `MapState` baselines & 5m/15m Redis Lua snapshots -> adaptive rules & broadcast hot-swaps + event-time suppression -> MySQL `alerts` upsert, InfluxDB `window_metrics` + `pipeline_health`).
 - `rule-publisher` — Polls versioned rules from MySQL `rules` and publishes updates keyed by `rule_key` to compacted Kafka `rule-changes`.
+- `risk-gateway` — Stage 6 **Simulated** Pre-Trade Risk HTTP gateway (`--mode=serve`, per-account locks, in-flight reservation, fail-closed Redis TTL gate, OMS reconciliation, Kafka `simulated-orders`/`simulated-fills`) and built-in simulated trader client (`--mode=simulate`).
 
 ## Build & Run Unit Tests
 
@@ -49,9 +50,9 @@ docker compose up -d
 
 Services started by default:
 
-- **Kafka**: `localhost:9092` (topics initialized automatically: `agg-trades` [6 partitions, 7d retention], `rule-changes` [1 partition, compacted], `agg-trades-replay` [6 partitions, 7d retention])
-- **InfluxDB 2.x**: `http://localhost:8086` (org `crypto-monitor`, buckets `window_metrics` [90d] and `pipeline_health` [30d], default dev credentials `admin` / `adminpassword123`, token `crypto-monitor-dev-token`)
-- **MySQL 8.4**: `localhost:3306` (database `crypto_monitor`, user `monitor` / `monitorpassword123`, initialized with `alerts` and `rules` tables from [01-schema.sql](infra/mysql/init/01-schema.sql))
+- **Kafka**: `localhost:9092` (topics initialized automatically: `agg-trades` [6p], `rule-changes` [1p, compacted], `agg-trades-replay` [6p], `simulated-orders` [6p], `simulated-fills` [6p], `risk-commands` [1p])
+- **InfluxDB 2.x**: `http://localhost:8086` (org `crypto-monitor`, buckets `window_metrics` [90d], `pipeline_health` [30d], and `portfolio_risk` [30d], default dev credentials `admin` / `adminpassword123`, token `crypto-monitor-dev-token`)
+- **MySQL 8.4**: `localhost:3306` (database `crypto_monitor`, user `monitor` / `monitorpassword123`, initialized with `alerts`, `rules`, `risk_accounts`, `risk_events`, and `risk_audit_log` from [01-schema.sql](infra/mysql/init/01-schema.sql))
 - **Redis 7.4**: `localhost:6379` (stores `market:latest:<symbol>` hashes with atomic Lua event-time guard + TTL)
 - **Grafana**: `http://localhost:3000` (default dev credentials `admin` / `adminpassword123`, pre-provisioned InfluxDB + MySQL datasources and **Crypto Anomaly Monitor - Overview** dashboard including the Recent Alerts table)
 
@@ -136,6 +137,27 @@ java -jar flink-job/target/flink-job-0.1.0-SNAPSHOT.jar \
 ```
 
 See [docs/stage5-benchmarks.md](docs/stage5-benchmarks.md) for measured 20-symbol live soak and 1.45M-record replay results.
+
+## Stage 6 Simulated Pre-Trade & Post-Trade Portfolio Risk
+
+All accounts, cash, orders, and fills in Stage 6 are **simulated** (marked to real live Binance prices). Alongside `collector` and `flink-job`, start the Loop 2 Flink job, Loop 1 HTTP gateway, and optional simulated trader client:
+
+```bash
+# 1. Loop 2 Streaming Portfolio Risk (Flink)
+java -cp flink-job/target/flink-job-0.1.0-SNAPSHOT.jar com.crypto.monitor.flink.risk.PortfolioRiskJob \
+  --kafka-bootstrap=localhost:9092 --starting-offsets=latest
+
+# 2. Loop 1 Synchronous Pre-Trade Risk Gateway (HTTP :8088)
+java -jar risk-gateway/target/risk-gateway-0.1.0-SNAPSHOT.jar \
+  --mode=serve --port=8088 --kafka-bootstrap=localhost:9092
+
+# 3. Optional Built-in Simulated Trader Traffic (--mode=simulate)
+java -jar risk-gateway/target/risk-gateway-0.1.0-SNAPSHOT.jar \
+  --mode=simulate --gateway-url=http://localhost:8088 --sim-interval-ms=2000
+```
+
+- **HTTP Endpoints**: `POST /api/v1/orders`, `POST /api/v1/orders/{id}/fill`, `POST /api/v1/orders/{id}/cancel`, `GET /api/v1/risk/accounts/{id}`, `POST /api/v1/risk/accounts/{id}/reset`, `GET /api/v1/market/latest/{symbol}`.
+- **Grafana**: Open **Simulated Portfolio Risk - Overview** at `http://localhost:3000` (`acct-steady`, `acct-noisy`, `acct-aggressive`). See [docs/stage6-simulated-risk-design.md](docs/stage6-simulated-risk-design.md).
 
 ## Container Images (Docker / GKE)
 

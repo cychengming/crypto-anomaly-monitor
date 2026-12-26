@@ -17,6 +17,7 @@
         <module>collector</module>
         <module>flink-job</module>
         <module>rule-publisher</module>
+        <module>risk-gateway</module>
     </modules>
 
     <properties>

@@ -41,6 +41,9 @@ services:
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic agg-trades --partitions 6 --replication-factor 1 --config retention.ms=604800000
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic rule-changes --partitions 1 --replication-factor 1 --config cleanup.policy=compact
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic agg-trades-replay --partitions 6 --replication-factor 1 --config retention.ms=604800000
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic simulated-orders --partitions 6 --replication-factor 1 --config retention.ms=604800000
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic simulated-fills --partitions 6 --replication-factor 1 --config retention.ms=604800000
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic risk-commands --partitions 1 --replication-factor 1 --config retention.ms=604800000
         echo "Kafka topics initialized:"
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list
 
@@ -79,6 +82,7 @@ services:
       INFLUX_ORG: ${INFLUXDB_ORG:-crypto-monitor}
       INFLUX_TOKEN: ${INFLUXDB_TOKEN:-crypto-monitor-dev-token}
       INFLUX_HEALTH_BUCKET: ${INFLUXDB_HEALTH_BUCKET:-pipeline_health}
+      INFLUX_PORTFOLIO_BUCKET: ${INFLUXDB_PORTFOLIO_BUCKET:-portfolio_risk}
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -86,6 +90,11 @@ services:
           echo "Bucket $${INFLUX_HEALTH_BUCKET} already exists."
         else
           influx bucket create --name "$${INFLUX_HEALTH_BUCKET}" --retention 30d
+        fi
+        if influx bucket list --name "$${INFLUX_PORTFOLIO_BUCKET}" >/dev/null 2>&1; then
+          echo "Bucket $${INFLUX_PORTFOLIO_BUCKET} already exists."
+        else
+          influx bucket create --name "$${INFLUX_PORTFOLIO_BUCKET}" --retention 30d
         fi
         influx bucket list
 

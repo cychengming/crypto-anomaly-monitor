@@ -28,4 +28,5 @@ Thumbs.db
 *.log
 logs/
 checkpoints/
+checkpoints-risk/
 savepoints/

@@ -1,13 +1,11 @@
 package com.crypto.monitor.rules;
 
-import com.crypto.monitor.common.config.KafkaTopics;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Stage 0 skeleton for the dynamic rule-publisher service.
- *
- * <p>In Stage 4 this polls versioned MySQL rules and publishes snapshots to the compacted Kafka topic.
+ * Stage 4 MySQL-to-Kafka dynamic rule synchronization service.
  */
 public final class RulePublisherApplication {
 
@@ -16,9 +14,34 @@ public final class RulePublisherApplication {
     private RulePublisherApplication() {
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
+        RulePublisherConfig config = RulePublisherConfig.fromArgsAndEnv(args);
+        RuleRepository repository = new MySqlRuleRepository(
+                config.mysqlUrl(),
+                config.mysqlUser(),
+                config.mysqlPassword());
+
+        AtomicBoolean stopRequested = new AtomicBoolean(false);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> stopRequested.set(true), "rule-publisher-shutdown"));
+
         LOG.info(
-                "Rule publisher Stage 0 skeleton ready (target Kafka topic: {}). MySQL polling is added in Stage 4.",
-                KafkaTopics.RULE_CHANGES);
+                "Starting rule-publisher (mysqlUrl={}, kafkaBootstrap={}, topic={}, pollIntervalMs={}, runOnce={})",
+                config.mysqlUrl(),
+                config.kafkaBootstrap(),
+                config.kafkaTopic(),
+                config.pollIntervalMs(),
+                config.runOnce());
+
+        try (RuleChangePublisher publisher = new KafkaRuleChangePublisher(
+                config.kafkaBootstrap(),
+                config.kafkaTopic())) {
+            RulePollingPublisher pollingPublisher = new RulePollingPublisher(repository, publisher);
+            if (config.runOnce()) {
+                int published = pollingPublisher.pollOnce();
+                LOG.info("Completed one-shot rule sync (published={} rule(s))", published);
+            } else {
+                pollingPublisher.runLoop(stopRequested, config.pollIntervalMs());
+            }
+        }
     }
 }

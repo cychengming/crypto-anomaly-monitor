@@ -2,15 +2,20 @@ package com.crypto.monitor.flink.pipeline;
 
 import com.crypto.monitor.common.model.AggTradeEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
+import com.crypto.monitor.common.model.RuleDefinition;
+import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
 import com.crypto.monitor.common.model.ThresholdAlert;
 import com.crypto.monitor.common.model.WindowMetric;
 import com.crypto.monitor.flink.alert.AlertSuppressionProcessFunction;
-import com.crypto.monitor.flink.alert.FixedPriceMoveAlertFunction;
 import com.crypto.monitor.flink.config.JobConfig;
+import com.crypto.monitor.flink.rules.AdaptiveRuleEvaluationFunction;
+import com.crypto.monitor.flink.rules.RuleSnapshotLoader;
+import com.crypto.monitor.flink.rules.StaticRuleSnapshotLoader;
 import com.crypto.monitor.flink.window.TradeWindowAggregateFunction;
 import com.crypto.monitor.flink.window.WindowMetricProcessFunction;
 import java.math.BigDecimal;
 import java.time.Duration;
+import org.apache.flink.api.common.functions.FlatMapFunction;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
@@ -18,15 +23,18 @@ import org.apache.flink.configuration.ExternalizedCheckpointRetention;
 import org.apache.flink.configuration.PipelineOptions;
 import org.apache.flink.configuration.RestartStrategyOptions;
 import org.apache.flink.core.execution.CheckpointingMode;
+import org.apache.flink.streaming.api.datastream.BroadcastStream;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
 import org.apache.flink.streaming.api.windowing.assigners.SlidingEventTimeWindows;
+import org.apache.flink.util.Collector;
 import org.apache.flink.util.OutputTag;
 
 /**
  * Reusable Flink topology builder:
  * sliding 1m/10s event-time windows, bounded {@code allowedLateness}, late-event side output,
- * threshold evaluation, and event-time repeat suppression.
+ * minute-boundary baseline + 5m/15m feature snapshots, dynamic broadcast rule evaluation, and
+ * event-time repeat suppression.
  */
 public final class CryptoAnomalyPipeline {
 
@@ -39,6 +47,7 @@ public final class CryptoAnomalyPipeline {
 
     public record PipelineOutputs(
             DataStream<WindowMetric> windowMetrics,
+            DataStream<SymbolFeatureSnapshot> featureSnapshots,
             DataStream<AggTradeEvent> lateTrades,
             DataStream<PipelineHealthEvent> lateHealthEvents,
             DataStream<ThresholdAlert> alerts) {
@@ -86,6 +95,27 @@ public final class CryptoAnomalyPipeline {
             Duration allowedLateness,
             BigDecimal priceChangeThreshold,
             Duration alertCooldown) {
+        DataStream<RuleDefinition> emptyRules = emptyRuleStream(trades);
+        return build(
+                trades,
+                emptyRules,
+                allowedLateness,
+                alertCooldown,
+                5,
+                60,
+                StaticRuleSnapshotLoader.fixedMoveOnly(priceChangeThreshold, alertCooldown.toMillis()),
+                1);
+    }
+
+    public static PipelineOutputs build(
+            DataStream<AggTradeEvent> trades,
+            DataStream<RuleDefinition> ruleChanges,
+            Duration allowedLateness,
+            Duration alertCooldown,
+            int baselineWarmupMinutes,
+            int baselineHistoryMinutes,
+            RuleSnapshotLoader fallbackLoader,
+            Integer pinnedRuleVersion) {
         SingleOutputStreamOperator<WindowMetric> windowMetrics = trades
                 .filter(event -> event != null && event.getSymbol() != null)
                 .name("filter-valid-trades")
@@ -108,13 +138,44 @@ public final class CryptoAnomalyPipeline {
                 .returns(PipelineHealthEvent.class)
                 .name("late-trade-health-mapper");
 
-        DataStream<ThresholdAlert> alerts = windowMetrics
-                .flatMap(new FixedPriceMoveAlertFunction(priceChangeThreshold))
-                .name("fixed-price-move-rule")
+        BroadcastStream<RuleDefinition> broadcastRules = ruleChanges
+                .broadcast(AdaptiveRuleEvaluationFunction.RULES_BROADCAST_DESCRIPTOR);
+
+        SingleOutputStreamOperator<ThresholdAlert> evaluatedAlerts = windowMetrics
+                .keyBy(WindowMetric::getSymbol)
+                .connect(broadcastRules)
+                .process(new AdaptiveRuleEvaluationFunction(
+                        fallbackLoader,
+                        baselineWarmupMinutes,
+                        baselineHistoryMinutes,
+                        pinnedRuleVersion))
+                .name("adaptive-rule-evaluation");
+
+        DataStream<SymbolFeatureSnapshot> featureSnapshots =
+                evaluatedAlerts.getSideOutput(AdaptiveRuleEvaluationFunction.FEATURE_SNAPSHOT_TAG);
+
+        DataStream<ThresholdAlert> alerts = evaluatedAlerts
                 .keyBy(alert -> alert.getSymbol() + ":" + alert.getRuleName())
                 .process(new AlertSuppressionProcessFunction(alertCooldown.toMillis()))
                 .name("event-time-alert-suppression");
 
-        return new PipelineOutputs(windowMetrics, lateTrades, lateHealthEvents, alerts);
+        return new PipelineOutputs(windowMetrics, featureSnapshots, lateTrades, lateHealthEvents, alerts);
+    }
+
+    public static DataStream<RuleDefinition> emptyRuleStream(DataStream<AggTradeEvent> trades) {
+        return trades
+                .flatMap(new NoOpRuleEmitter())
+                .returns(RuleDefinition.class)
+                .name("no-op-rule-stream");
+    }
+
+    private static final class NoOpRuleEmitter implements FlatMapFunction<AggTradeEvent, RuleDefinition> {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public void flatMap(AggTradeEvent value, Collector<RuleDefinition> out) {
+            // Intentionally emits nothing for static/pinned rule execution.
+        }
     }
 }

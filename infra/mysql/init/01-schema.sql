@@ -33,3 +33,10 @@ CREATE TABLE IF NOT EXISTS rules (
     UNIQUE KEY uk_rule_key (rule_key),
     KEY idx_rules_symbol_name (symbol, rule_name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO rules (rule_key, symbol, rule_name, rule_version, enabled, threshold_value, cooldown_ms)
+VALUES
+    ('*:FIXED_PRICE_MOVE_1M', '*', 'FIXED_PRICE_MOVE_1M', 1, TRUE, 0.0050000000, 60000),
+    ('*:VOLUME_SURGE_1M', '*', 'VOLUME_SURGE_1M', 1, TRUE, 3.0000000000, 60000),
+    ('*:RETURN_ZSCORE_1M', '*', 'RETURN_ZSCORE_1M', 1, TRUE, 3.0000000000, 60000),
+    ('*:VWAP_DEVIATION_1M', '*', 'VWAP_DEVIATION_1M', 1, TRUE, 0.0030000000, 60000);

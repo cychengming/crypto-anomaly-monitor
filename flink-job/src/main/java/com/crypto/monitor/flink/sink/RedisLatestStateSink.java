@@ -1,6 +1,6 @@
 package com.crypto.monitor.flink.sink;
 
-import com.crypto.monitor.common.model.WindowMetric;
+import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.List;
@@ -17,7 +17,7 @@ import redis.clients.jedis.exceptions.JedisNoScriptException;
  * Atomic Redis Lua {@link Sink} updating {@code market:latest:<symbol>} only when
  * {@code incoming_event_time >= stored_event_time} and refreshing key TTL.
  */
-public class RedisLatestStateSink implements Sink<WindowMetric> {
+public class RedisLatestStateSink implements Sink<SymbolFeatureSnapshot> {
 
     private static final long serialVersionUID = 1L;
     private static final Logger LOG = LoggerFactory.getLogger(RedisLatestStateSink.class);
@@ -35,6 +35,21 @@ public class RedisLatestStateSink implements Sink<WindowMetric> {
                     'vwap_1m', ARGV[5],
                     'trade_count_1m', ARGV[6],
                     'event_time', ARGV[1])
+                if ARGV[8] ~= '' then
+                    redis.call('HSET', key, 'price_change_5m', ARGV[8])
+                else
+                    redis.call('HDEL', key, 'price_change_5m')
+                end
+                if ARGV[9] ~= '' then
+                    redis.call('HSET', key, 'price_change_15m', ARGV[9])
+                else
+                    redis.call('HDEL', key, 'price_change_15m')
+                end
+                if ARGV[10] ~= '' then
+                    redis.call('HSET', key, 'volume_baseline_mean', ARGV[10])
+                else
+                    redis.call('HDEL', key, 'volume_baseline_mean')
+                end
                 redis.call('EXPIRE', key, tonumber(ARGV[7]))
                 return 1
             end
@@ -62,11 +77,11 @@ public class RedisLatestStateSink implements Sink<WindowMetric> {
     }
 
     @Override
-    public SinkWriter<WindowMetric> createWriter(WriterInitContext context) {
+    public SinkWriter<SymbolFeatureSnapshot> createWriter(WriterInitContext context) {
         return new RedisWriter(host, port, ttlSeconds);
     }
 
-    static final class RedisWriter implements SinkWriter<WindowMetric> {
+    static final class RedisWriter implements SinkWriter<SymbolFeatureSnapshot> {
 
         private static final int MAX_ATTEMPTS = 4;
         private static final long INITIAL_BACKOFF_MS = 200L;
@@ -84,19 +99,22 @@ public class RedisLatestStateSink implements Sink<WindowMetric> {
         }
 
         @Override
-        public void write(WindowMetric metric, Context context) throws IOException, InterruptedException {
-            if (metric == null || metric.getSymbol() == null) {
+        public void write(SymbolFeatureSnapshot snapshot, Context context) throws IOException, InterruptedException {
+            if (snapshot == null || snapshot.getSymbol() == null) {
                 return;
             }
-            List<String> keys = List.of(keyForSymbol(metric.getSymbol()));
+            List<String> keys = List.of(keyForSymbol(snapshot.getSymbol()));
             List<String> args = List.of(
-                    Long.toString(metric.getWindowEnd()),
-                    plain(metric.getLastPrice()),
-                    plain(metric.getPriceChange()),
-                    plain(metric.getVolume()),
-                    plain(metric.getVwap()),
-                    Long.toString(metric.getTradeCount()),
-                    Integer.toString(ttlSeconds));
+                    Long.toString(snapshot.getEventTime()),
+                    plainOrZero(snapshot.getLatestPrice()),
+                    plainOrZero(snapshot.getPriceChange1m()),
+                    plainOrZero(snapshot.getVolume1m()),
+                    plainOrZero(snapshot.getVwap1m()),
+                    Long.toString(snapshot.getTradeCount1m()),
+                    Integer.toString(ttlSeconds),
+                    plainOrEmpty(snapshot.getPriceChange5m()),
+                    plainOrEmpty(snapshot.getPriceChange15m()),
+                    plainOrEmpty(snapshot.getVolumeBaselineMean()));
 
             long backoffMs = INITIAL_BACKOFF_MS;
             JedisException lastError = null;
@@ -161,8 +179,12 @@ public class RedisLatestStateSink implements Sink<WindowMetric> {
             }
         }
 
-        private static String plain(BigDecimal value) {
+        private static String plainOrZero(BigDecimal value) {
             return value != null ? value.toPlainString() : "0";
+        }
+
+        private static String plainOrEmpty(BigDecimal value) {
+            return value != null ? value.toPlainString() : "";
         }
     }
 }

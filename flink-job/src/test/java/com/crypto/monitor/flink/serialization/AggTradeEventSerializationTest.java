@@ -4,9 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.crypto.monitor.common.model.AggTradeEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
+import com.crypto.monitor.common.model.RuleDefinition;
+import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
 import com.crypto.monitor.common.model.ThresholdAlert;
 import com.crypto.monitor.common.model.WindowMetric;
 import com.crypto.monitor.flink.alert.AlertSuppressionState;
+import com.crypto.monitor.flink.rules.MinuteSummary;
 import com.crypto.monitor.flink.window.TradeWindowAccumulator;
 import java.math.BigDecimal;
 import org.apache.flink.api.common.serialization.SerializerConfigImpl;
@@ -105,6 +108,51 @@ class AggTradeEventSerializationTest {
                 1L,
                 null);
         assertPojoRoundTrip(PipelineHealthEvent.class, gapHealth);
+
+        RuleDefinition ruleDef = new RuleDefinition(
+                "*:VOLUME_SURGE_1M",
+                "*",
+                RuleDefinition.VOLUME_SURGE_1M,
+                2,
+                true,
+                new BigDecimal("3.0"),
+                60_000L,
+                1735100060000L);
+        assertPojoRoundTrip(RuleDefinition.class, ruleDef);
+
+        SymbolFeatureSnapshot populatedSnapshot = new SymbolFeatureSnapshot(
+                "BTCUSDT",
+                1735100060000L,
+                new BigDecimal("96600.00"),
+                new BigDecimal("0.00103627"),
+                new BigDecimal("0.00450000"),
+                new BigDecimal("-0.00210000"),
+                new BigDecimal("4.5000"),
+                new BigDecimal("2.10000000"),
+                new BigDecimal("96550.00000000"),
+                151L);
+        assertPojoRoundTrip(SymbolFeatureSnapshot.class, populatedSnapshot);
+
+        SymbolFeatureSnapshot nullableSnapshot = new SymbolFeatureSnapshot(
+                "ETHUSDT",
+                1735100060000L,
+                new BigDecimal("3200.00"),
+                new BigDecimal("0.00100000"),
+                null,
+                null,
+                new BigDecimal("10.0000"),
+                null,
+                new BigDecimal("3199.50000000"),
+                45L);
+        assertPojoRoundTrip(SymbolFeatureSnapshot.class, nullableSnapshot);
+
+        MinuteSummary minuteSummary = new MinuteSummary(
+                1735100060000L,
+                new BigDecimal("96600.00"),
+                new BigDecimal("4.5000"),
+                new BigDecimal("96550.00000000"),
+                151L);
+        assertPojoRoundTrip(MinuteSummary.class, minuteSummary);
     }
 
     private static <T> void assertPojoRoundTrip(Class<T> clazz, T original) throws Exception {

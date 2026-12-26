@@ -21,8 +21,8 @@ See [docs/design-report.md](docs/design-report.md) for the full architecture, st
 
 - `common` — Shared Flink POJOs (`AggTradeEvent`, `WindowMetric`, `ThresholdAlert`, `PipelineHealthEvent`) and Kafka topic constants (`KafkaTopics`).
 - `collector` — Binance Spot WebSocket/REST ingestion (`--mode=collect` streams `@aggTrade` into Kafka `agg-trades` with gap backfill, 24h rollover, and stale-feed telemetry; `--mode=check` verifies Stage 0 connectivity).
-- `flink-job` — Apache Flink 2.3.1 stream-processing job (checkpointed Kafka `agg-trades` -> 1m/10s sliding windows with `allowedLateness` -> InfluxDB `window_metrics` + Redis atomic Lua snapshots, dropped late-event side output -> InfluxDB `pipeline_health`, event-time alert suppression -> MySQL `alerts` upsert).
-- `rule-publisher` — MySQL-to-Kafka rule sync service (placeholder; implemented in Stage 4).
+- `flink-job` — Apache Flink 2.3.1 stream-processing job (checkpointed Kafka `agg-trades` + compacted `rule-changes` -> 1m/10s sliding windows with `allowedLateness` -> minute-boundary `MapState` baselines & 5m/15m Redis Lua snapshots -> adaptive rules & broadcast hot-swaps + event-time suppression -> MySQL `alerts` upsert, InfluxDB `window_metrics` + `pipeline_health`).
+- `rule-publisher` — Polls versioned rules from MySQL `rules` and publishes updates keyed by `rule_key` to compacted Kafka `rule-changes`.
 
 ## Build & Run Unit Tests
 
@@ -67,9 +67,9 @@ Stop all containers:
 docker compose down
 ```
 
-## Stage 1–3 End-to-End Pipeline
+## Stage 1–4 End-to-End Pipeline
 
-After building (`mvn -B -DskipTests package`) and starting Docker Compose (`docker compose up -d`), run the collector and Flink job in two terminals:
+After building (`mvn -B -DskipTests package`) and starting Docker Compose (`docker compose up -d`), run the collector, rule-publisher, and Flink job in separate terminals:
 
 1. **Collector** (streams live `BTCUSDT` and `ETHUSDT` `@aggTrade` events into Kafka `agg-trades`, buffers & backfills short disconnects via REST, and reports gaps/rollovers/stale feeds to `pipeline_health`):
 
@@ -77,7 +77,15 @@ After building (`mvn -B -DskipTests package`) and starting Docker Compose (`dock
 mvn -pl collector exec:java "-Dexec.args=--symbols=BTCUSDT,ETHUSDT --kafka-bootstrap=localhost:9092"
 ```
 
-2. **Flink job** (computes 1m/10s sliding windows with incremental checkpoints, `allowedLateness`, late-event side output to `pipeline_health`, Redis atomic Lua latest snapshots, event-time repeat suppression, and MySQL `alerts` upserts; runs the shaded jar directly so Flink's async operator deserialization uses the standard application classloader):
+2. **Rule Publisher** (polls MySQL `rules` every 2s and publishes versioned rule snapshots to compacted Kafka `rule-changes`; pass `--run-once` for a one-shot sync):
+
+```bash
+java -jar rule-publisher/target/rule-publisher-0.1.0-SNAPSHOT.jar \
+  --kafka-bootstrap=localhost:9092 \
+  --poll-interval-ms=2000
+```
+
+3. **Flink job** (computes 1m/10s sliding windows with incremental checkpoints and `allowedLateness`, maintains non-overlapping minute-boundary `MapState` baselines and 5m/15m Redis Lua snapshots, evaluates `FIXED_PRICE_MOVE_1M`, `VOLUME_SURGE_1M`, `RETURN_ZSCORE_1M`, `VWAP_DEVIATION_1M` with combined `WARN -> CRITICAL` escalation, hot-swaps rules via `rule-changes` broadcast state with `open()` MySQL cold-start fallback, and writes idempotently to InfluxDB, Redis, and MySQL):
 
 ```bash
 java -jar flink-job/target/flink-job-0.1.0-SNAPSHOT.jar \
@@ -87,15 +95,17 @@ java -jar flink-job/target/flink-job-0.1.0-SNAPSHOT.jar \
   --out-of-orderness-seconds=5 \
   --allowed-lateness-seconds=5 \
   --idleness-seconds=15 \
-  --price-change-threshold=0.005 \
   --alert-cooldown-ms=60000 \
   --redis-ttl-seconds=120
 ```
 
 - `--starting-offsets` supports `committed-latest` (default, resumes committed offsets on restart), `committed-earliest`, `latest`, and `earliest`.
+- `--pinned-rule-version=<version>` pins evaluation to the initial rule snapshot and ignores live `rule-changes` broadcasts for deterministic replays; `--dynamic-rules-enabled=false` runs static rules without subscribing to `rule-changes`.
+- `--baseline-warmup-minutes` (default `5`), `--baseline-history-minutes` (default `60`), `--volume-surge-multiplier` (`3.0`), `--return-zscore-threshold` (`3.0`), and `--vwap-deviation-threshold` (`0.003`) configure Stage 4 adaptive thresholds and fallback defaults.
 - `--checkpoint-dir` defaults to `./checkpoints` (git-ignored).
 - Pass `--mysql-enabled=false` or `--redis-enabled=false` to disable external sinks in isolated local runs.
-- To verify threshold alerts immediately on live market ticks, lower `--price-change-threshold=0.00001`. Then open **Crypto Anomaly Monitor - Overview** in Grafana at `http://localhost:3000`.
+- Redis `market:latest:<symbol>` hashes store `latest_price`, `price_change_1m`, `volume_1m`, `vwap_1m`, `trade_count_1m`, `event_time`, and once minute-boundary warmups/history are populated: `price_change_5m`, `price_change_15m`, and `volume_baseline_mean`.
+- To test dynamic rule hot-swaps live without restarting Flink, update `*:FIXED_PRICE_MOVE_1M` in MySQL (`UPDATE rules SET threshold_value = 0.00001, rule_version = rule_version + 1 WHERE rule_key = '*:FIXED_PRICE_MOVE_1M';`) while `rule-publisher` is running, then open **Crypto Anomaly Monitor - Overview** in Grafana at `http://localhost:3000`.
 
 ## Container Images (Docker / GKE)
 

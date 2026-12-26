@@ -13,6 +13,10 @@ public record JobConfig(
         String kafkaBootstrap,
         String kafkaTopic,
         String kafkaGroupId,
+        String rulesTopic,
+        String rulesGroupId,
+        boolean dynamicRulesEnabled,
+        Integer pinnedRuleVersion,
         String startingOffsets,
         int parallelism,
         long outOfOrdernessSeconds,
@@ -23,6 +27,11 @@ public record JobConfig(
         long checkpointMinPauseMs,
         String checkpointDir,
         BigDecimal priceChangeThreshold,
+        BigDecimal volumeSurgeMultiplier,
+        BigDecimal returnZScoreThreshold,
+        BigDecimal vwapDeviationThreshold,
+        int baselineWarmupMinutes,
+        int baselineHistoryMinutes,
         long alertCooldownMs,
         String influxUrl,
         String influxOrg,
@@ -46,6 +55,13 @@ public record JobConfig(
         String kafkaBootstrap = envOrDefault("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092");
         String kafkaTopic = envOrDefault("KAFKA_TRADES_TOPIC", KafkaTopics.AGG_TRADES);
         String kafkaGroupId = envOrDefault("KAFKA_GROUP_ID", "crypto-anomaly-monitor");
+        String rulesTopic = envOrDefault("KAFKA_RULES_TOPIC", KafkaTopics.RULE_CHANGES);
+        String rulesGroupId = envOrDefault("KAFKA_RULES_GROUP_ID", "crypto-anomaly-monitor-rules");
+        boolean dynamicRulesEnabled = Boolean.parseBoolean(envOrDefault("DYNAMIC_RULES_ENABLED", "true"));
+        String pinnedEnv = System.getenv("PINNED_RULE_VERSION");
+        Integer pinnedRuleVersion = (pinnedEnv == null || pinnedEnv.isBlank())
+                ? null
+                : Integer.valueOf(pinnedEnv.trim());
         String startingOffsets = envOrDefault("KAFKA_STARTING_OFFSETS", "committed-latest");
         int parallelism = Integer.parseInt(envOrDefault("FLINK_PARALLELISM", "2"));
         long outOfOrdernessSeconds = Long.parseLong(envOrDefault("WATERMARK_OUT_OF_ORDERNESS_SECONDS", "5"));
@@ -58,6 +74,11 @@ public record JobConfig(
                 "FLINK_CHECKPOINT_DIR",
                 new File("checkpoints").getAbsoluteFile().toURI().toString());
         BigDecimal priceChangeThreshold = new BigDecimal(envOrDefault("ALERT_PRICE_CHANGE_THRESHOLD", "0.005"));
+        BigDecimal volumeSurgeMultiplier = new BigDecimal(envOrDefault("ALERT_VOLUME_SURGE_MULTIPLIER", "3.0"));
+        BigDecimal returnZScoreThreshold = new BigDecimal(envOrDefault("ALERT_RETURN_ZSCORE_THRESHOLD", "3.0"));
+        BigDecimal vwapDeviationThreshold = new BigDecimal(envOrDefault("ALERT_VWAP_DEVIATION_THRESHOLD", "0.003"));
+        int baselineWarmupMinutes = Integer.parseInt(envOrDefault("BASELINE_WARMUP_MINUTES", "5"));
+        int baselineHistoryMinutes = Integer.parseInt(envOrDefault("BASELINE_HISTORY_MINUTES", "60"));
         long alertCooldownMs = Long.parseLong(envOrDefault("ALERT_COOLDOWN_MS", "60000"));
         String influxUrl = envOrDefault("INFLUXDB_URL", "http://localhost:8086");
         String influxOrg = envOrDefault("INFLUXDB_ORG", "crypto-monitor");
@@ -94,6 +115,22 @@ public record JobConfig(
                 kafkaGroupId = arg.substring("--kafka-group-id=".length());
             } else if ("--kafka-group-id".equals(arg) && i + 1 < args.length) {
                 kafkaGroupId = args[++i];
+            } else if (arg.startsWith("--rules-topic=")) {
+                rulesTopic = arg.substring("--rules-topic=".length());
+            } else if ("--rules-topic".equals(arg) && i + 1 < args.length) {
+                rulesTopic = args[++i];
+            } else if (arg.startsWith("--rules-group-id=")) {
+                rulesGroupId = arg.substring("--rules-group-id=".length());
+            } else if ("--rules-group-id".equals(arg) && i + 1 < args.length) {
+                rulesGroupId = args[++i];
+            } else if (arg.startsWith("--dynamic-rules-enabled=")) {
+                dynamicRulesEnabled = Boolean.parseBoolean(arg.substring("--dynamic-rules-enabled=".length()));
+            } else if ("--dynamic-rules-enabled".equals(arg) && i + 1 < args.length) {
+                dynamicRulesEnabled = Boolean.parseBoolean(args[++i]);
+            } else if (arg.startsWith("--pinned-rule-version=")) {
+                pinnedRuleVersion = Integer.valueOf(arg.substring("--pinned-rule-version=".length()));
+            } else if ("--pinned-rule-version".equals(arg) && i + 1 < args.length) {
+                pinnedRuleVersion = Integer.valueOf(args[++i]);
             } else if (arg.startsWith("--starting-offsets=")) {
                 startingOffsets = arg.substring("--starting-offsets=".length());
             } else if ("--starting-offsets".equals(arg) && i + 1 < args.length) {
@@ -134,6 +171,26 @@ public record JobConfig(
                 priceChangeThreshold = new BigDecimal(arg.substring("--price-change-threshold=".length()));
             } else if ("--price-change-threshold".equals(arg) && i + 1 < args.length) {
                 priceChangeThreshold = new BigDecimal(args[++i]);
+            } else if (arg.startsWith("--volume-surge-multiplier=")) {
+                volumeSurgeMultiplier = new BigDecimal(arg.substring("--volume-surge-multiplier=".length()));
+            } else if ("--volume-surge-multiplier".equals(arg) && i + 1 < args.length) {
+                volumeSurgeMultiplier = new BigDecimal(args[++i]);
+            } else if (arg.startsWith("--return-zscore-threshold=")) {
+                returnZScoreThreshold = new BigDecimal(arg.substring("--return-zscore-threshold=".length()));
+            } else if ("--return-zscore-threshold".equals(arg) && i + 1 < args.length) {
+                returnZScoreThreshold = new BigDecimal(args[++i]);
+            } else if (arg.startsWith("--vwap-deviation-threshold=")) {
+                vwapDeviationThreshold = new BigDecimal(arg.substring("--vwap-deviation-threshold=".length()));
+            } else if ("--vwap-deviation-threshold".equals(arg) && i + 1 < args.length) {
+                vwapDeviationThreshold = new BigDecimal(args[++i]);
+            } else if (arg.startsWith("--baseline-warmup-minutes=")) {
+                baselineWarmupMinutes = Integer.parseInt(arg.substring("--baseline-warmup-minutes=".length()));
+            } else if ("--baseline-warmup-minutes".equals(arg) && i + 1 < args.length) {
+                baselineWarmupMinutes = Integer.parseInt(args[++i]);
+            } else if (arg.startsWith("--baseline-history-minutes=")) {
+                baselineHistoryMinutes = Integer.parseInt(arg.substring("--baseline-history-minutes=".length()));
+            } else if ("--baseline-history-minutes".equals(arg) && i + 1 < args.length) {
+                baselineHistoryMinutes = Integer.parseInt(args[++i]);
             } else if (arg.startsWith("--alert-cooldown-ms=")) {
                 alertCooldownMs = Long.parseLong(arg.substring("--alert-cooldown-ms=".length()));
             } else if ("--alert-cooldown-ms".equals(arg) && i + 1 < args.length) {
@@ -225,6 +282,10 @@ public record JobConfig(
                 kafkaBootstrap,
                 kafkaTopic,
                 kafkaGroupId,
+                rulesTopic,
+                rulesGroupId,
+                dynamicRulesEnabled,
+                pinnedRuleVersion,
                 normalizedOffsets,
                 parallelism,
                 outOfOrdernessSeconds,
@@ -235,6 +296,11 @@ public record JobConfig(
                 checkpointMinPauseMs,
                 checkpointDir,
                 priceChangeThreshold,
+                volumeSurgeMultiplier,
+                returnZScoreThreshold,
+                vwapDeviationThreshold,
+                baselineWarmupMinutes,
+                baselineHistoryMinutes,
                 alertCooldownMs,
                 influxUrl,
                 influxOrg,

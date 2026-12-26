@@ -53,6 +53,7 @@ class WindowMetricAndAlertTest {
         alert.setDetectedAt(1735100062100L);
         alert.setLateUpdated(true);
         alert.setShouldNotify(false);
+        alert.setCooldownMs(45000L);
 
         String json = objectMapper.writeValueAsString(alert);
         ThresholdAlert restored = objectMapper.readValue(json, ThresholdAlert.class);
@@ -62,5 +63,40 @@ class WindowMetricAndAlertTest {
         assertThat(restored.isContainsBackfilled()).isTrue();
         assertThat(restored.isLateUpdated()).isTrue();
         assertThat(restored.isShouldNotify()).isFalse();
+        assertThat(restored.getCooldownMs()).isEqualTo(45000L);
+    }
+
+    @Test
+    void ruleDefinitionAndFeatureSnapshotSupportJacksonRoundTrip() throws Exception {
+        RuleDefinition rule = new RuleDefinition(
+                RuleDefinition.ruleKeyFor(RuleDefinition.WILDCARD_SYMBOL, RuleDefinition.VOLUME_SURGE_1M),
+                RuleDefinition.WILDCARD_SYMBOL,
+                RuleDefinition.VOLUME_SURGE_1M,
+                2,
+                true,
+                new BigDecimal("3.5000000000"),
+                60000L,
+                1735100060000L);
+
+        String ruleJson = objectMapper.writeValueAsString(rule);
+        RuleDefinition restoredRule = objectMapper.readValue(ruleJson, RuleDefinition.class);
+        assertThat(restoredRule).isEqualTo(rule);
+        assertThat(restoredRule.getRuleKey()).isEqualTo("*:VOLUME_SURGE_1M");
+
+        SymbolFeatureSnapshot snapshot = new SymbolFeatureSnapshot(
+                "BTCUSDT",
+                1735100060000L,
+                new BigDecimal("50250.00"),
+                new BigDecimal("0.00500000"),
+                new BigDecimal("0.01200000"),
+                null,
+                new BigDecimal("12.3456"),
+                new BigDecimal("4.10000000"),
+                new BigDecimal("50139.33088712"),
+                420L);
+
+        String snapJson = objectMapper.writeValueAsString(snapshot);
+        SymbolFeatureSnapshot restoredSnap = objectMapper.readValue(snapJson, SymbolFeatureSnapshot.class);
+        assertThat(restoredSnap).isEqualTo(snapshot);
     }
 }

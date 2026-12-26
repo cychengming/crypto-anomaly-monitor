@@ -21,6 +21,7 @@ public class ThresholdAlert {
     private long detectedAt;
     private boolean lateUpdated;
     private boolean shouldNotify = true;
+    private long cooldownMs;
 
     public ThresholdAlert() {
     }
@@ -67,6 +68,38 @@ public class ThresholdAlert {
             long detectedAt,
             boolean lateUpdated,
             boolean shouldNotify) {
+        this(
+                symbol,
+                ruleName,
+                ruleVersion,
+                severity,
+                eventTime,
+                windowStart,
+                windowEnd,
+                observedValue,
+                threshold,
+                containsBackfilled,
+                detectedAt,
+                lateUpdated,
+                shouldNotify,
+                0L);
+    }
+
+    public ThresholdAlert(
+            String symbol,
+            String ruleName,
+            int ruleVersion,
+            String severity,
+            long eventTime,
+            long windowStart,
+            long windowEnd,
+            BigDecimal observedValue,
+            BigDecimal threshold,
+            boolean containsBackfilled,
+            long detectedAt,
+            boolean lateUpdated,
+            boolean shouldNotify,
+            long cooldownMs) {
         this.symbol = symbol;
         this.ruleName = ruleName;
         this.ruleVersion = ruleVersion;
@@ -80,6 +113,7 @@ public class ThresholdAlert {
         this.detectedAt = detectedAt;
         this.lateUpdated = lateUpdated;
         this.shouldNotify = shouldNotify;
+        this.cooldownMs = cooldownMs;
     }
 
     public String getSymbol() {
@@ -186,6 +220,14 @@ public class ThresholdAlert {
         this.shouldNotify = shouldNotify;
     }
 
+    public long getCooldownMs() {
+        return cooldownMs;
+    }
+
+    public void setCooldownMs(long cooldownMs) {
+        this.cooldownMs = cooldownMs;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -202,6 +244,7 @@ public class ThresholdAlert {
                 && detectedAt == that.detectedAt
                 && lateUpdated == that.lateUpdated
                 && shouldNotify == that.shouldNotify
+                && cooldownMs == that.cooldownMs
                 && Objects.equals(symbol, that.symbol)
                 && Objects.equals(ruleName, that.ruleName)
                 && Objects.equals(severity, that.severity)
@@ -224,7 +267,8 @@ public class ThresholdAlert {
                 containsBackfilled,
                 detectedAt,
                 lateUpdated,
-                shouldNotify);
+                shouldNotify,
+                cooldownMs);
     }
 
     @Override
@@ -243,6 +287,7 @@ public class ThresholdAlert {
                 + ", detectedAt=" + detectedAt
                 + ", lateUpdated=" + lateUpdated
                 + ", shouldNotify=" + shouldNotify
+                + ", cooldownMs=" + cooldownMs
                 + '}';
     }
 }

@@ -2,6 +2,8 @@ package com.crypto.monitor.flink;
 
 import com.crypto.monitor.common.model.AggTradeEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
+import com.crypto.monitor.common.model.RuleDefinition;
+import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
 import com.crypto.monitor.common.model.ThresholdAlert;
 import com.crypto.monitor.common.model.WindowMetric;
 import com.crypto.monitor.flink.alert.AlertLoggingSink;
@@ -9,12 +11,17 @@ import com.crypto.monitor.flink.alert.AlertSuppressionState;
 import com.crypto.monitor.flink.config.JobConfig;
 import com.crypto.monitor.flink.pipeline.CryptoAnomalyPipeline;
 import com.crypto.monitor.flink.pipeline.CryptoAnomalyPipeline.PipelineOutputs;
+import com.crypto.monitor.flink.rules.MinuteSummary;
+import com.crypto.monitor.flink.rules.MySqlRuleSnapshotLoader;
+import com.crypto.monitor.flink.rules.StaticRuleSnapshotLoader;
 import com.crypto.monitor.flink.serialization.AggTradeDeserializationSchema;
+import com.crypto.monitor.flink.serialization.RuleDefinitionDeserializationSchema;
 import com.crypto.monitor.flink.sink.InfluxDbPipelineHealthSink;
 import com.crypto.monitor.flink.sink.InfluxDbWindowMetricSink;
 import com.crypto.monitor.flink.sink.MySqlAlertSink;
 import com.crypto.monitor.flink.sink.RedisLatestStateSink;
 import java.time.Duration;
+import java.util.Map;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.java.typeutils.PojoTypeInfo;
@@ -29,9 +36,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Stage 3 Flink stream-processing job:
- * Kafka {@code agg-trades} -> 1m/10s sliding windows -> InfluxDB 2.x, Redis latest snapshots,
- * event-time alert suppression, and MySQL idempotent alert upserts.
+ * Stage 4 Flink stream-processing job:
+ * Kafka {@code agg-trades} + {@code rule-changes} -> 1m/10s sliding windows -> minute-boundary baselines,
+ * adaptive rules, InfluxDB 2.x, Redis 5m/15m Lua snapshots, event-time suppression, and MySQL upserts.
  */
 public final class CryptoAnomalyMonitorJob {
 
@@ -51,6 +58,9 @@ public final class CryptoAnomalyMonitorJob {
 
         verifyPojoType(AggTradeEvent.class);
         verifyPojoType(WindowMetric.class);
+        verifyPojoType(SymbolFeatureSnapshot.class);
+        verifyPojoType(RuleDefinition.class);
+        verifyPojoType(MinuteSummary.class);
         verifyPojoType(ThresholdAlert.class);
         verifyPojoType(PipelineHealthEvent.class);
         verifyPojoType(AlertSuppressionState.class);
@@ -71,21 +81,34 @@ public final class CryptoAnomalyMonitorJob {
                 .withTimestampAssigner((event, recordTimestamp) -> event.getTradeTime())
                 .withIdleness(Duration.ofSeconds(jobConfig.idlenessSeconds()));
 
+        boolean subscribeRulesFromKafka =
+                jobConfig.dynamicRulesEnabled() && jobConfig.pinnedRuleVersion() == null;
+
         LOG.info(
-                "Starting CryptoAnomalyMonitorJob (bootstrap={}, topic={}, groupId={}, startingOffsets={}, "
-                        + "parallelism={}, outOfOrderness={}s, allowedLateness={}s, idleness={}s, "
-                        + "checkpointIntervalMs={}, priceThreshold={}, alertCooldownMs={}, "
-                        + "mysqlEnabled={}, redisEnabled={}, influx={}/{}/{},{})",
+                "Starting CryptoAnomalyMonitorJob (bootstrap={}, topic={}, rulesTopic={}, groupId={}, "
+                        + "startingOffsets={}, dynamicRules={}, pinnedRuleVersion={}, parallelism={}, "
+                        + "outOfOrderness={}s, allowedLateness={}s, idleness={}s, checkpointIntervalMs={}, "
+                        + "priceThreshold={}, volumeSurgeMultiplier={}, zScoreThreshold={}, vwapThreshold={}, "
+                        + "warmupMin={}, historyMin={}, alertCooldownMs={}, mysqlEnabled={}, redisEnabled={}, "
+                        + "influx={}/{}/{},{})",
                 jobConfig.kafkaBootstrap(),
                 jobConfig.kafkaTopic(),
+                jobConfig.rulesTopic(),
                 jobConfig.kafkaGroupId(),
                 jobConfig.startingOffsets(),
+                subscribeRulesFromKafka,
+                jobConfig.pinnedRuleVersion(),
                 jobConfig.parallelism(),
                 jobConfig.outOfOrdernessSeconds(),
                 jobConfig.allowedLatenessSeconds(),
                 jobConfig.idlenessSeconds(),
                 jobConfig.checkpointIntervalMs(),
                 jobConfig.priceChangeThreshold().toPlainString(),
+                jobConfig.volumeSurgeMultiplier().toPlainString(),
+                jobConfig.returnZScoreThreshold().toPlainString(),
+                jobConfig.vwapDeviationThreshold().toPlainString(),
+                jobConfig.baselineWarmupMinutes(),
+                jobConfig.baselineHistoryMinutes(),
                 jobConfig.alertCooldownMs(),
                 jobConfig.mysqlEnabled(),
                 jobConfig.redisEnabled(),
@@ -96,11 +119,48 @@ public final class CryptoAnomalyMonitorJob {
 
         DataStream<AggTradeEvent> trades = env.fromSource(kafkaSource, watermarkStrategy, "kafka-agg-trades");
 
+        DataStream<RuleDefinition> ruleChanges;
+        if (subscribeRulesFromKafka) {
+            KafkaSource<RuleDefinition> rulesSource = KafkaSource.<RuleDefinition>builder()
+                    .setBootstrapServers(jobConfig.kafkaBootstrap())
+                    .setTopics(jobConfig.rulesTopic())
+                    .setGroupId(jobConfig.rulesGroupId())
+                    .setStartingOffsets(OffsetsInitializer.earliest())
+                    .setProperty("enable.auto.commit", "false")
+                    .setValueOnlyDeserializer(new RuleDefinitionDeserializationSchema())
+                    .build();
+            ruleChanges = env.fromSource(
+                    rulesSource,
+                    WatermarkStrategy.noWatermarks(),
+                    "kafka-rule-changes")
+                    .setParallelism(1);
+        } else {
+            ruleChanges = CryptoAnomalyPipeline.emptyRuleStream(trades);
+        }
+
+        Map<String, RuleDefinition> defaultRules = StaticRuleSnapshotLoader.defaultAllRules(
+                jobConfig.priceChangeThreshold(),
+                jobConfig.volumeSurgeMultiplier(),
+                jobConfig.returnZScoreThreshold(),
+                jobConfig.vwapDeviationThreshold(),
+                jobConfig.alertCooldownMs());
+
+        MySqlRuleSnapshotLoader fallbackLoader = new MySqlRuleSnapshotLoader(
+                jobConfig.mysqlEnabled(),
+                jobConfig.mysqlUrl(),
+                jobConfig.mysqlUser(),
+                jobConfig.mysqlPassword(),
+                defaultRules);
+
         PipelineOutputs outputs = CryptoAnomalyPipeline.build(
                 trades,
+                ruleChanges,
                 Duration.ofSeconds(jobConfig.allowedLatenessSeconds()),
-                jobConfig.priceChangeThreshold(),
-                Duration.ofMillis(jobConfig.alertCooldownMs()));
+                Duration.ofMillis(jobConfig.alertCooldownMs()),
+                jobConfig.baselineWarmupMinutes(),
+                jobConfig.baselineHistoryMinutes(),
+                fallbackLoader,
+                jobConfig.pinnedRuleVersion());
 
         outputs.windowMetrics()
                 .sinkTo(new InfluxDbWindowMetricSink(
@@ -113,7 +173,7 @@ public final class CryptoAnomalyMonitorJob {
                 .name("influxdb-window-metrics-sink");
 
         if (jobConfig.redisEnabled()) {
-            outputs.windowMetrics()
+            outputs.featureSnapshots()
                     .sinkTo(new RedisLatestStateSink(
                             jobConfig.redisHost(),
                             jobConfig.redisPort(),

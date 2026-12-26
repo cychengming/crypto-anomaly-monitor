@@ -63,9 +63,10 @@ public class AlertSuppressionProcessFunction extends KeyedProcessFunction<String
             return;
         }
 
+        long effectiveCooldownMs = alert.getCooldownMs() > 0 ? alert.getCooldownMs() : cooldownMs;
         long elapsedMs = windowEnd - lastWindowEnd;
         boolean escalated = severityRank(alert.getSeverity()) > severityRank(current.getLastAlertSeverity());
-        if (elapsedMs >= cooldownMs || escalated) {
+        if (elapsedMs >= effectiveCooldownMs || escalated) {
             state.update(new AlertSuppressionState(windowEnd, alert.getSeverity(), current.getSuppressedCount()));
             out.collect(copyWithFlags(alert, false, true));
         } else {
@@ -88,7 +89,8 @@ public class AlertSuppressionProcessFunction extends KeyedProcessFunction<String
                 source.isContainsBackfilled(),
                 source.getDetectedAt(),
                 lateUpdated,
-                shouldNotify);
+                shouldNotify,
+                source.getCooldownMs());
     }
 
     static int severityRank(String severity) {

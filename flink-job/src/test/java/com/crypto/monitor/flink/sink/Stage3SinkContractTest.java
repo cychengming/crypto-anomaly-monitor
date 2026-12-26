@@ -2,8 +2,8 @@ package com.crypto.monitor.flink.sink;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
 import com.crypto.monitor.common.model.ThresholdAlert;
-import com.crypto.monitor.common.model.WindowMetric;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -123,18 +123,21 @@ class Stage3SinkContractTest {
         int port = REDIS.getMappedPort(6379);
         RedisLatestStateSink sink = new RedisLatestStateSink(host, port, 2);
 
-        try (SinkWriter<WindowMetric> writer = sink.createWriter(null)) {
-            writer.write(metric("BTCUSDT", 200_000L, "50200.00"), null);
+        try (SinkWriter<SymbolFeatureSnapshot> writer = sink.createWriter(null)) {
+            writer.write(snapshot("BTCUSDT", 200_000L, "50200.00", "0.01100000", null, "2.50000000"), null);
             // Older event_time must be ignored by Lua script
-            writer.write(metric("BTCUSDT", 150_000L, "49900.00"), null);
+            writer.write(snapshot("BTCUSDT", 150_000L, "49900.00", "0.00100000", "0.00200000", "1.00000000"), null);
             // Newer event_time must overwrite and refresh TTL
-            writer.write(metric("BTCUSDT", 210_000L, "50350.00"), null);
+            writer.write(snapshot("BTCUSDT", 210_000L, "50350.00", "0.01450000", "0.02200000", "2.75000000"), null);
         }
 
         try (Jedis jedis = new Jedis(host, port)) {
             String key = RedisLatestStateSink.keyForSymbol("BTCUSDT");
             Map<String, String> hash = jedis.hgetAll(key);
             assertThat(hash).containsEntry("latest_price", "50350.00");
+            assertThat(hash).containsEntry("price_change_5m", "0.01450000");
+            assertThat(hash).containsEntry("price_change_15m", "0.02200000");
+            assertThat(hash).containsEntry("volume_baseline_mean", "2.75000000");
             assertThat(hash).containsEntry("event_time", "210000");
             assertThat(jedis.ttl(key)).isBetween(1L, 2L);
 
@@ -143,22 +146,23 @@ class Stage3SinkContractTest {
         }
     }
 
-    private static WindowMetric metric(String symbol, long windowEnd, String lastPrice) {
-        return new WindowMetric(
+    private static SymbolFeatureSnapshot snapshot(
+            String symbol,
+            long eventTime,
+            String lastPrice,
+            String change5m,
+            String change15m,
+            String volumeBaselineMean) {
+        return new SymbolFeatureSnapshot(
                 symbol,
-                "1m",
-                windowEnd - 60_000L,
-                windowEnd,
-                windowEnd + 1000L,
-                new BigDecimal("50000.00"),
+                eventTime,
                 new BigDecimal(lastPrice),
-                new BigDecimal(lastPrice),
-                new BigDecimal("49950.00"),
-                new BigDecimal("4.25"),
-                new BigDecimal("212500.00"),
-                42L,
                 new BigDecimal("0.00400000"),
+                change5m != null ? new BigDecimal(change5m) : null,
+                change15m != null ? new BigDecimal(change15m) : null,
+                new BigDecimal("4.25"),
+                volumeBaselineMean != null ? new BigDecimal(volumeBaselineMean) : null,
                 new BigDecimal("50000.00000000"),
-                false);
+                42L);
     }
 }

@@ -56,7 +56,9 @@ if ! gcloud container clusters describe "$CLUSTER_NAME" --zone="$ZONE" >/dev/nul
   gcloud container clusters create "$CLUSTER_NAME" \
     --zone="$ZONE" \
     --num-nodes=2 \
-    --machine-type=e2-standard-2 \
+    --machine-type=e2-standard-4 \
+    --disk-size=50 \
+    --disk-type=pd-standard \
     --workload-pool="${PROJECT_ID}.svc.id.goog" \
     $SPOT_FLAG
 fi
@@ -79,8 +81,9 @@ gcloud iam service-accounts add-iam-policy-binding "$FLINK_SA_EMAIL" \
   --member="serviceAccount:${PROJECT_ID}.svc.id.goog[crypto-monitor/flink-sa]" >/dev/null
 
 echo "[5/7] Installing cert-manager and Flink Kubernetes Operator via Helm..."
+FLINK_OP_DIR="$(curl -s https://downloads.apache.org/flink/ | grep -oE 'flink-kubernetes-operator-[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)"
 helm repo add jetstack https://charts.jetstack.io --force-update
-helm repo add flink-operator-repo https://downloads.apache.org/flink/flink-kubernetes-operator-1.10.0/ --force-update
+helm repo add flink-operator-repo "https://downloads.apache.org/flink/${FLINK_OP_DIR}/" --force-update
 helm repo update
 
 helm upgrade --install cert-manager jetstack/cert-manager \
@@ -119,7 +122,7 @@ if ! gcloud iam service-accounts describe "$DEPLOY_SA_EMAIL" >/dev/null 2>&1; th
     --display-name="GitHub Actions GKE Deployer"
 fi
 
-for ROLE in roles/artifactregistry.writer roles/container.developer roles/container.clusterAdmin; do
+for ROLE in roles/artifactregistry.writer roles/container.admin; do
   gcloud projects add-iam-policy-binding "$PROJECT_ID" \
     --member="serviceAccount:${DEPLOY_SA_EMAIL}" \
     --role="$ROLE" >/dev/null

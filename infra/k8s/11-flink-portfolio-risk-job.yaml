@@ -54,7 +54,7 @@ spec:
     parallelism: 2
     upgradeMode: savepoint
     args:
-      - "--kafka-bootstrap=kafka:29092"
+      - "--kafka-bootstrap=kafka-0.kafka:29092,kafka-1.kafka:29092,kafka-2.kafka:29092"
       - "--starting-offsets=committed-latest"
       - "--redis-host=redis"
       - "--influx-url=http://influxdb:8086"

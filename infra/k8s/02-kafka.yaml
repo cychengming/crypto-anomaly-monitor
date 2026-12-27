@@ -23,7 +23,8 @@ metadata:
   namespace: crypto-monitor
 spec:
   serviceName: kafka
-  replicas: 1
+  replicas: 3
+  podManagementPolicy: Parallel
   selector:
     matchLabels:
       app: kafka
@@ -32,23 +33,40 @@ spec:
       labels:
         app: kafka
     spec:
+      enableServiceLinks: false
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: kafka
+                topologyKey: kubernetes.io/hostname
       containers:
         - name: kafka
           image: apache/kafka:4.1.2
+          command:
+            - /bin/sh
+            - -c
+            - |
+              export KAFKA_NODE_ID="${HOSTNAME##*-}"
+              export KAFKA_ADVERTISED_LISTENERS="PLAINTEXT_INTERNAL://${HOSTNAME}.kafka.crypto-monitor.svc.cluster.local:29092"
+              exec /etc/kafka/docker/run
           ports:
             - containerPort: 29092
               name: internal
             - containerPort: 9093
               name: controller
           env:
-            - name: KAFKA_NODE_ID
-              value: "1"
+            - name: HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
             - name: KAFKA_PROCESS_ROLES
               value: "broker,controller"
             - name: KAFKA_LISTENERS
               value: "PLAINTEXT_INTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093"
-            - name: KAFKA_ADVERTISED_LISTENERS
-              value: "PLAINTEXT_INTERNAL://kafka-0.kafka.crypto-monitor.svc.cluster.local:29092"
             - name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP
               value: "CONTROLLER:PLAINTEXT,PLAINTEXT_INTERNAL:PLAINTEXT"
             - name: KAFKA_INTER_BROKER_LISTENER_NAME
@@ -56,17 +74,23 @@ spec:
             - name: KAFKA_CONTROLLER_LISTENER_NAMES
               value: "CONTROLLER"
             - name: KAFKA_CONTROLLER_QUORUM_VOTERS
-              value: "1@kafka-0.kafka.crypto-monitor.svc.cluster.local:9093"
+              value: "0@kafka-0.kafka.crypto-monitor.svc.cluster.local:9093,1@kafka-1.kafka.crypto-monitor.svc.cluster.local:9093,2@kafka-2.kafka.crypto-monitor.svc.cluster.local:9093"
             - name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR
-              value: "1"
+              value: "3"
             - name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR
-              value: "1"
+              value: "3"
             - name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR
-              value: "1"
+              value: "2"
+            - name: KAFKA_DEFAULT_REPLICATION_FACTOR
+              value: "3"
+            - name: KAFKA_MIN_INSYNC_REPLICAS
+              value: "2"
             - name: KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS
               value: "0"
             - name: KAFKA_AUTO_CREATE_TOPICS_ENABLE
               value: "false"
+            - name: KAFKA_HEAP_OPTS
+              value: "-Xmx512m -Xms512m"
             - name: CLUSTER_ID
               value: "MkU3OEVBNTcwNTJENDM2Qk"
           volumeMounts:
@@ -75,22 +99,22 @@ spec:
           readinessProbe:
             tcpSocket:
               port: 29092
-            initialDelaySeconds: 15
+            initialDelaySeconds: 20
             periodSeconds: 5
             timeoutSeconds: 3
           livenessProbe:
             tcpSocket:
               port: 29092
-            initialDelaySeconds: 30
+            initialDelaySeconds: 40
             periodSeconds: 15
             timeoutSeconds: 3
           resources:
             requests:
-              cpu: "250m"
+              cpu: "200m"
               memory: "768Mi"
             limits:
               cpu: "1000m"
-              memory: "1536Mi"
+              memory: "1280Mi"
   volumeClaimTemplates:
     - metadata:
         name: kafka-data
@@ -99,6 +123,17 @@ spec:
         resources:
           requests:
             storage: 10Gi
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kafka-pdb
+  namespace: crypto-monitor
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: kafka
 ---
 apiVersion: batch/v1
 kind: Job
@@ -116,14 +151,17 @@ spec:
             - /bin/bash
             - -c
             - |
-              until /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:29092 >/dev/null 2>&1; do
-                echo "Waiting for Kafka..."; sleep 3;
+              for broker in kafka-0.kafka:29092 kafka-1.kafka:29092 kafka-2.kafka:29092; do
+                until /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server "$broker" >/dev/null 2>&1; do
+                  echo "Waiting for $broker..."; sleep 3;
+                done
               done
-              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic agg-trades --partitions 6 --replication-factor 1 --config retention.ms=604800000
-              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic rule-changes --partitions 1 --replication-factor 1 --config cleanup.policy=compact
-              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic agg-trades-replay --partitions 6 --replication-factor 1 --config retention.ms=604800000
-              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic simulated-orders --partitions 6 --replication-factor 1 --config retention.ms=604800000
-              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic simulated-fills --partitions 6 --replication-factor 1 --config retention.ms=604800000
-              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic risk-commands --partitions 1 --replication-factor 1 --config retention.ms=604800000
-              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic risk-audit --partitions 6 --replication-factor 1 --config retention.ms=604800000
-              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list
+              BS="kafka-0.kafka:29092,kafka-1.kafka:29092,kafka-2.kafka:29092"
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BS" --create --if-not-exists --topic agg-trades --partitions 6 --replication-factor 3 --config min.insync.replicas=2 --config retention.ms=604800000
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BS" --create --if-not-exists --topic rule-changes --partitions 1 --replication-factor 3 --config min.insync.replicas=2 --config cleanup.policy=compact
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BS" --create --if-not-exists --topic agg-trades-replay --partitions 6 --replication-factor 3 --config min.insync.replicas=2 --config retention.ms=604800000
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BS" --create --if-not-exists --topic simulated-orders --partitions 6 --replication-factor 3 --config min.insync.replicas=2 --config retention.ms=604800000
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BS" --create --if-not-exists --topic simulated-fills --partitions 6 --replication-factor 3 --config min.insync.replicas=2 --config retention.ms=604800000
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BS" --create --if-not-exists --topic risk-commands --partitions 1 --replication-factor 3 --config min.insync.replicas=2 --config retention.ms=604800000
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BS" --create --if-not-exists --topic risk-audit --partitions 6 --replication-factor 3 --config min.insync.replicas=2 --config retention.ms=604800000
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BS" --describe

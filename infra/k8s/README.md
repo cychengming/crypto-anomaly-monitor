@@ -128,4 +128,14 @@ kubectl -n crypto-monitor delete pod -l app=risk-gateway --wait=false
 
 # HA Drill 3: Kill Flink TaskManager — Operator restores from GCS checkpoints cleanly
 kubectl -n crypto-monitor delete pod -l component=taskmanager
+
+# HA Drill 4: Kill a Kafka broker pod — 3-broker KRaft cluster (RF=3, min.insync.replicas=2) elects a new leader with zero data loss
+kubectl -n crypto-monitor delete pod kafka-0 --wait=false
 ```
+
+> **1-Broker -> 3-Broker Kafka Upgrade Note**: If upgrading an existing cluster that previously ran the old 1-broker `kafka-0`, wipe the old single-voter KRaft PVC once before applying `02-kafka.yaml` so all 3 brokers bootstrap the 3-voter quorum cleanly:
+> ```bash
+> kubectl -n crypto-monitor delete job kafka-init --ignore-not-found
+> kubectl -n crypto-monitor delete statefulset kafka --ignore-not-found
+> kubectl -n crypto-monitor delete pvc kafka-data-kafka-0 --ignore-not-found
+> ```

@@ -45,23 +45,29 @@ Instead, this plan runs **1× GKE Standard zonal cluster** (`\$0` control-plane 
 
 ---
 
-## Phase 1: Containerize `collector` and `flink-job`
+## Phase 1: Containerize All 4 Services
 
-Multi-stage Dockerfiles are included in the repository:
+Multi-stage Dockerfiles are included in the repository for all 4 deployable services:
 
 - [collector/Dockerfile](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/collector/Dockerfile): builds shaded `collector.jar` on `maven:3.9.9-eclipse-temurin-21` and runs on `eclipse-temurin:21-jre-alpine` as non-root `app` with `-XX:MaxRAMPercentage=75.0`.
 - [flink-job/Dockerfile](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/flink-job/Dockerfile): builds `flink-job` with `-Pcluster` (`provided` Flink core scope), copies `/opt/flink/usrlib/flink-job.jar` into `flink:2.3.1-java21`, and enables `/opt/flink/plugins/gs-fs-hadoop/flink-gs-fs-hadoop-2.3.1.jar` for `gs://` checkpoint/savepoint storage.
+- [rule-publisher/Dockerfile](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/rule-publisher/Dockerfile): builds shaded `rule-publisher.jar` on `maven:3.9.9-eclipse-temurin-21` and runs on `eclipse-temurin:21-jre-alpine` as non-root `app`.
+- [risk-gateway/Dockerfile](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/risk-gateway/Dockerfile): builds shaded `risk-gateway.jar` (`--ha-state-store=redis --audit-store=kafka`), exposes port `8088`, and runs as non-root `app`.
 
 Build, tag, and push to Artifact Registry:
 
 ```bash
 gcloud auth configure-docker asia-southeast1-docker.pkg.dev
 
-docker build -f collector/Dockerfile -t asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/collector:v1 .
-docker build -f flink-job/Dockerfile -t asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/flink-job:v1 .
+docker build -f collector/Dockerfile      -t asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/collector:v1 .
+docker build -f flink-job/Dockerfile      -t asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/flink-job:v1 .
+docker build -f rule-publisher/Dockerfile -t asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/rule-publisher:v1 .
+docker build -f risk-gateway/Dockerfile   -t asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/risk-gateway:v1 .
 
 docker push asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/collector:v1
 docker push asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/flink-job:v1
+docker push asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/rule-publisher:v1
+docker push asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/risk-gateway:v1
 ```
 
 **Concepts learned**: Multi-stage Docker builds, container-aware JVM memory (`MaxRAMPercentage`), Flink Application Mode (`/opt/flink/usrlib`), and Flink plugin classloader isolation (`/opt/flink/plugins`).
@@ -90,16 +96,18 @@ docker push asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/flink-job:v1
 
 ---
 
-## Phase 3: Migrate Infrastructure Manifests (`infra/k8s/`)
+## Phase 3: Migrate Infrastructure Manifests ([infra/k8s/](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/infra/k8s/README.md))
 
-Translate [docker-compose.yml](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/docker-compose.yml) into Kubernetes resources under `infra/k8s/`:
+All Kubernetes and Flink Kubernetes Operator manifests are committed under `infra/k8s/` (see [infra/k8s/README.md](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/infra/k8s/README.md)):
 
-| Compose Service | Kubernetes Resource | Key Notes |
+| Manifest | Kubernetes Resource | Key Notes |
 | --- | --- | --- |
-| `kafka` (KRaft) | `StatefulSet` (1 replica) + Headless `Service` + `PVC` (`10Gi`) | Internal listener `kafka-0.kafka.crypto-monitor.svc.cluster.local:29092` |
-| `kafka-init` | `Job` | Creates `agg-trades` (6p), `rule-changes` (1p compacted), `agg-trades-replay` (6p) |
-| `influxdb` + `influxdb-init` | `StatefulSet` + `Service` + `PVC` (`10Gi`) + `Job` | Admin password and API token stored in a K8s `Secret` |
-| `grafana` | `Deployment` + `Service` + `ConfigMap`s | Mounts datasource and dashboard JSON files from `infra/grafana/provisioning/` |
+| `00-namespace-sa.yaml`, `01-config-and-secrets.yaml` | `Namespace`, `ServiceAccount` (`flink-sa`), RBAC, `ConfigMap`, `Secret` | Workload Identity binding for GCS checkpoints + shared service env |
+| `02-kafka.yaml` | Headless `Service`, `StatefulSet`, `10Gi` PVC, `Job` (`kafka-init`) | KRaft broker + all 7 topics (including `risk-audit`) |
+| `03-redis.yaml`, `04-mysql.yaml` | `Service`, `StatefulSet`, PVCs (`2Gi`, `5Gi`) | Redis AOF + MySQL seeded from `01-schema.sql` ConfigMap |
+| `05-influxdb.yaml`, `06-grafana.yaml` | `StatefulSet`, `Job` (`influxdb-init`), Grafana `Deployment` | Provisions `pipeline_health` & `portfolio_risk` buckets + all dashboards |
+| `07-collector.yaml`, `08-rule-publisher.yaml`, `09-risk-gateway.yaml` | `Deployment`s + `risk-gateway` `Service` & `PodDisruptionBudget` | `replicas: 2` Active-Active `collector` and stateless `risk-gateway` |
+| `10-flink-anomaly-job.yaml`, `11-flink-portfolio-risk-job.yaml` | `FlinkDeployment` CRDs | Kubernetes HA (`2` JobManagers) + GCS checkpoints for both jobs |
 
 Keep all Services `ClusterIP` (no public LoadBalancer).
 

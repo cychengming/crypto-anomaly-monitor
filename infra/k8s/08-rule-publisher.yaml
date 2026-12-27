@@ -1,0 +1,39 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rule-publisher
+  namespace: crypto-monitor
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rule-publisher
+  template:
+    metadata:
+      labels:
+        app: rule-publisher
+    spec:
+      containers:
+        - name: rule-publisher
+          image: asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/rule-publisher:v1
+          envFrom:
+            - configMapRef:
+                name: crypto-monitor-config
+          env:
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-monitor-secrets
+                  key: MYSQL_USER
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-monitor-secrets
+                  key: MYSQL_PASSWORD
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "192Mi"
+            limits:
+              cpu: "250m"
+              memory: "384Mi"

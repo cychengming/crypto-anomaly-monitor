@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: collector
+  namespace: crypto-monitor
+spec:
+  # Active-Active A/B feeds; Flink AggTradeDeduplicationFunction drops duplicate aggTradeId per symbol
+  replicas: 2
+  selector:
+    matchLabels:
+      app: collector
+  template:
+    metadata:
+      labels:
+        app: collector
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: collector
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: collector
+          image: asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/collector:v1
+          envFrom:
+            - configMapRef:
+                name: crypto-monitor-config
+          env:
+            - name: INFLUXDB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-monitor-secrets
+                  key: INFLUXDB_TOKEN
+          resources:
+            requests:
+              cpu: "150m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"

@@ -1,0 +1,101 @@
+# GKE Kubernetes Manifests (`infra/k8s/`)
+
+This directory contains the Kubernetes & Flink Kubernetes Operator manifests for running `crypto-anomaly-monitor` (Stages 0–6 + HA hardening) on Google Kubernetes Engine (`asia-southeast1-a`).
+
+> Replace `<PROJECT>` in `00-namespace-sa.yaml`, `07-collector.yaml`, `08-rule-publisher.yaml`, `09-risk-gateway.yaml`, `10-flink-anomaly-job.yaml`, and `11-flink-portfolio-risk-job.yaml` with your GCP project ID before applying.
+
+---
+
+## 1. Build & Push All 4 Container Images
+
+Run from the repository root:
+
+```bash
+gcloud auth configure-docker asia-southeast1-docker.pkg.dev
+
+docker build -f collector/Dockerfile      -t asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/collector:v1 .
+docker build -f flink-job/Dockerfile      -t asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/flink-job:v1 .
+docker build -f rule-publisher/Dockerfile -t asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/rule-publisher:v1 .
+docker build -f risk-gateway/Dockerfile   -t asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/risk-gateway:v1 .
+
+docker push asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/collector:v1
+docker push asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/flink-job:v1
+docker push asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/rule-publisher:v1
+docker push asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/risk-gateway:v1
+```
+
+---
+
+## 2. Create Namespace, Provisioned ConfigMaps & Base Secrets
+
+```bash
+kubectl apply -f infra/k8s/00-namespace-sa.yaml
+kubectl apply -f infra/k8s/01-config-and-secrets.yaml
+
+# Package SQL schema & Grafana provisioning files as ConfigMaps
+kubectl -n crypto-monitor create configmap mysql-init-sql \
+  --from-file=01-schema.sql=infra/mysql/init/01-schema.sql \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+kubectl -n crypto-monitor create configmap grafana-datasources \
+  --from-file=infra/grafana/provisioning/datasources/ \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+kubectl -n crypto-monitor create configmap grafana-dashboards-config \
+  --from-file=infra/grafana/provisioning/dashboards/dashboards.yml \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+kubectl -n crypto-monitor create configmap grafana-dashboards-json \
+  --from-file=infra/grafana/provisioning/dashboards/json/ \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
+
+---
+
+## 3. Deploy Data Tier, Application Services & Flink Jobs
+
+```bash
+# Data & observability tier
+kubectl apply -f infra/k8s/02-kafka.yaml
+kubectl apply -f infra/k8s/03-redis.yaml
+kubectl apply -f infra/k8s/04-mysql.yaml
+kubectl apply -f infra/k8s/05-influxdb.yaml
+kubectl apply -f infra/k8s/06-grafana.yaml
+
+# Wait for topic & bucket bootstrap Jobs
+kubectl -n crypto-monitor wait --for=condition=complete job/kafka-init --timeout=180s
+kubectl -n crypto-monitor wait --for=condition=complete job/influxdb-init --timeout=180s
+
+# Application tier (2 Active-Active collectors, rule-publisher, 2 Active-Active risk-gateways)
+kubectl apply -f infra/k8s/07-collector.yaml
+kubectl apply -f infra/k8s/08-rule-publisher.yaml
+kubectl apply -f infra/k8s/09-risk-gateway.yaml
+
+# Install Flink Kubernetes Operator (once per cluster)
+helm repo add flink-operator-repo https://downloads.apache.org/flink/flink-kubernetes-operator-1.10.0/
+helm install flink-kubernetes-operator flink-operator-repo/flink-kubernetes-operator \
+  --namespace flink-operator --create-namespace
+
+# Flink HA deployments (Kubernetes HA JobManagers + GCS state backend)
+kubectl apply -f infra/k8s/10-flink-anomaly-job.yaml
+kubectl apply -f infra/k8s/11-flink-portfolio-risk-job.yaml
+```
+
+---
+
+## 4. Access UIs & Run HA Chaos Drills
+
+```bash
+# Private port-forward access ($0 Cloud LB cost)
+kubectl -n crypto-monitor port-forward svc/grafana 3000:3000
+kubectl -n crypto-monitor port-forward svc/risk-gateway 8088:8088
+
+# HA Drill 1: Kill one collector pod — second pod maintains zero-gap ingestion; Flink deduplicates aggTradeId
+kubectl -n crypto-monitor delete pod -l app=collector --wait=false
+
+# HA Drill 2: Kill one risk-gateway pod mid-order — second pod fills pending orders from Redis Lua state
+kubectl -n crypto-monitor delete pod -l app=risk-gateway --wait=false
+
+# HA Drill 3: Kill Flink TaskManager — Operator restores from GCS checkpoints cleanly
+kubectl -n crypto-monitor delete pod -l component=taskmanager
+```

@@ -7,6 +7,7 @@ COPY common/pom.xml common/pom.xml
 COPY collector/pom.xml collector/pom.xml
 COPY flink-job/pom.xml flink-job/pom.xml
 COPY rule-publisher/pom.xml rule-publisher/pom.xml
+COPY risk-gateway/pom.xml risk-gateway/pom.xml
 
 COPY common/src common/src
 COPY collector/src collector/src

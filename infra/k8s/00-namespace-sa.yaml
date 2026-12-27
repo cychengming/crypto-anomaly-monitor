@@ -1,0 +1,43 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: crypto-monitor
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flink-sa
+  namespace: crypto-monitor
+  annotations:
+    # Bind to a GCP ServiceAccount with roles/storage.objectAdmin on gs://<PROJECT>-flink-state
+    iam.gke.io/gcp-service-account: flink-sa@<PROJECT>.iam.gserviceaccount.com
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: flink-ha-role
+  namespace: crypto-monitor
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "deployments/finalizers"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flink-ha-rolebinding
+  namespace: crypto-monitor
+subjects:
+  - kind: ServiceAccount
+    name: flink-sa
+    namespace: crypto-monitor
+roleRef:
+  kind: Role
+  name: flink-ha-role
+  apiGroup: rbac.authorization.k8s.io

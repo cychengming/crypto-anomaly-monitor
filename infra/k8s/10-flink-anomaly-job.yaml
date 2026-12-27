@@ -1,0 +1,61 @@
+apiVersion: flink.apache.org/v1beta1
+kind: FlinkDeployment
+metadata:
+  name: crypto-anomaly-monitor
+  namespace: crypto-monitor
+spec:
+  image: asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/flink-job:v1
+  flinkVersion: v2_0
+  serviceAccount: flink-sa
+  flinkConfiguration:
+    taskmanager.numberOfTaskSlots: "2"
+    state.checkpoints.dir: gs://<PROJECT>-flink-state/checkpoints/anomaly
+    state.savepoints.dir: gs://<PROJECT>-flink-state/savepoints/anomaly
+    high-availability.type: kubernetes
+    high-availability.storageDir: gs://<PROJECT>-flink-state/ha/anomaly
+    pipeline.generic-types: "false"
+  jobManager:
+    replicas: 2
+    resource:
+      memory: "1024m"
+      cpu: 0.5
+  taskManager:
+    replicas: 2
+    resource:
+      memory: "1536m"
+      cpu: 0.75
+  podTemplate:
+    spec:
+      containers:
+        - name: flink-main-container
+          envFrom:
+            - configMapRef:
+                name: crypto-monitor-config
+          env:
+            - name: INFLUXDB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-monitor-secrets
+                  key: INFLUXDB_TOKEN
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-monitor-secrets
+                  key: MYSQL_USER
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crypto-monitor-secrets
+                  key: MYSQL_PASSWORD
+  job:
+    jarURI: local:///opt/flink/usrlib/flink-job.jar
+    entryClass: com.crypto.monitor.flink.CryptoAnomalyMonitorJob
+    parallelism: 2
+    upgradeMode: savepoint
+    args:
+      - "--kafka-bootstrap=kafka:29092"
+      - "--starting-offsets=committed-latest"
+      - "--redis-host=redis"
+      - "--influx-url=http://influxdb:8086"
+      - "--mysql-enabled=true"
+      - "--dynamic-rules-enabled=true"

@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Run Maven test suite across all modules
+        env:
+          MAVEN_OPTS: "-Xmx1024m"
+        run: mvn -B test
+
+      - name: Validate Kubernetes manifests, workflows, and bootstrap script
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 -c "
+          import glob, yaml
+          for pattern in ('infra/k8s/*.yaml', '.github/workflows/*.yml'):
+              for path in sorted(glob.glob(pattern)):
+                  docs = list(yaml.safe_load_all(open(path)))
+                  print(f'OK {path} ({len(docs)} docs)')
+          "
+          bash -n infra/k8s/bootstrap-gke.sh

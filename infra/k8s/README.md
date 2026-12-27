@@ -2,9 +2,29 @@
 
 This directory contains the Kubernetes & Flink Kubernetes Operator manifests for running `crypto-anomaly-monitor` (Stages 0–6 + HA hardening) on Google Kubernetes Engine (`asia-southeast1-a`).
 
-> Replace `<PROJECT>` in `00-namespace-sa.yaml`, `07-collector.yaml`, `08-rule-publisher.yaml`, `09-risk-gateway.yaml`, `10-flink-anomaly-job.yaml`, and `11-flink-portfolio-risk-job.yaml` with your GCP project ID before applying.
+> Replace `<PROJECT>` in `00-namespace-sa.yaml`, `07-collector.yaml`, `08-rule-publisher.yaml`, `09-risk-gateway.yaml`, `10-flink-anomaly-job.yaml`, and `11-flink-portfolio-risk-job.yaml` with your GCP project ID before applying manually (or use the **Deploy to GKE** GitHub Actions workflow which substitutes it automatically).
 
 ---
+
+## Option 1 (Recommended): GitHub Actions CI/CD + GCP Cloud Shell
+
+You do **not** need `gcloud` or `helm` installed on your local Windows PC:
+
+1. Open **GCP Cloud Shell** in your GCP Console browser, clone/pull the repo, and run the one-time bootstrap script:
+   ```bash
+   chmod +x infra/k8s/bootstrap-gke.sh
+   PROJECT_ID="your-gcp-project-id" GITHUB_REPO="cychengming/crypto-anomaly-monitor" ./infra/k8s/bootstrap-gke.sh
+   ```
+   This enables GCP APIs, creates the GCS state bucket, Artifact Registry, Spot GKE cluster, Workload Identity (`flink-sa` + GitHub OIDC `github-deployer`), `cert-manager`, and Flink Kubernetes Operator, and prints the exact variables & secrets to paste into GitHub.
+2. Add the printed Variables & Secrets under **GitHub -> Settings -> Secrets and variables -> Actions**.
+3. Run the workflows from the GitHub **Actions** tab:
+   - [ci.yml](../../.github/workflows/ci.yml): automatically runs `mvn -B test` and validates Kubernetes/workflow YAML on every push & PR.
+   - [deploy-gke.yml](../../.github/workflows/deploy-gke.yml): builds & pushes all 4 Docker images and deploys `00..11` to GKE (manually via **Run workflow**, or on tags `v*`).
+   - [gke-power.yml](../../.github/workflows/gke-power.yml): 1-click **stop** (scales cluster to `0` nodes = `$0` compute) and **start** (`2` nodes).
+
+---
+
+## Option 2: Manual Deployment
 
 ## 1. Build & Push All 4 Container Images
 

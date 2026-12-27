@@ -1,0 +1,59 @@
+name: GKE Cluster Power (Scale Nodes)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "stop = scale to 0 nodes ($0 compute); start = scale nodes back up"
+        type: choice
+        required: true
+        default: "stop"
+        options:
+          - stop
+          - start
+      node_count:
+        description: "Number of nodes when action is start"
+        type: string
+        required: false
+        default: "2"
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  GCP_ZONE: ${{ vars.GCP_ZONE || 'asia-southeast1-a' }}
+  GKE_CLUSTER: ${{ vars.GKE_CLUSTER || 'crypto-monitor-gke' }}
+
+jobs:
+  resize-gke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Resize GKE node pool
+        run: |
+          if [ "${{ inputs.action }}" = "stop" ]; then
+            TARGET_NODES="0"
+          else
+            TARGET_NODES="${{ inputs.node_count }}"
+          fi
+          echo "Resizing cluster ${GKE_CLUSTER} (${GCP_ZONE}) to ${TARGET_NODES} node(s)..."
+          gcloud container clusters resize "$GKE_CLUSTER" \
+            --project="$GCP_PROJECT_ID" \
+            --zone="$GCP_ZONE" \
+            --num-nodes="$TARGET_NODES" \
+            --quiet
+          gcloud container clusters describe "$GKE_CLUSTER" \
+            --project="$GCP_PROJECT_ID" \
+            --zone="$GCP_ZONE" \
+            --format="table(name,currentNodeCount,status)"

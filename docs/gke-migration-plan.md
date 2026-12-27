@@ -142,7 +142,16 @@ See [docs/ha-architecture.md](ha-architecture.md) for the full service-level HA 
 
 ---
 
-## Phase 5: Verify, Fault-Inject & Scale-to-Zero FinOps
+## Phase 5: Automated CI/CD Pipeline (GitHub Actions) & FinOps
+
+Instead of running Docker builds, `gcloud`, and `helm` locally, you can run a one-time Cloud Shell bootstrap and let GitHub Actions deploy via keyless OIDC Workload Identity:
+
+- [infra/k8s/bootstrap-gke.sh](../infra/k8s/bootstrap-gke.sh): one-time GCP Cloud Shell setup for Artifact Registry, GCS bucket, Spot GKE cluster, `flink-sa` Workload Identity, `cert-manager` + Flink Kubernetes Operator, and GitHub OIDC (`github-pool` / `github-provider`).
+- [.github/workflows/ci.yml](../.github/workflows/ci.yml): runs `mvn -B test` and validates K8s/workflow YAML on every push & PR.
+- [.github/workflows/deploy-gke.yml](../.github/workflows/deploy-gke.yml): builds & pushes all 4 images (`collector`, `flink-job`, `rule-publisher`, `risk-gateway`), syncs ConfigMaps/Secrets, and deploys `infra/k8s/00..11`.
+- [.github/workflows/gke-power.yml](../.github/workflows/gke-power.yml): 1-click cluster scale-to-zero (`stop` -> `0` nodes, `start` -> `2` nodes).
+
+### Access UIs, Verify Checkpoints & Fault-Injection
 
 1. **Access UIs privately** (`$0` networking overhead):
    ```bash

@@ -13,7 +13,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import math
+import os
 from pathlib import Path
+import re
 import time
 from typing import Iterable
 
@@ -309,11 +311,35 @@ def select_score_output(session: ort.InferenceSession) -> str:
     raise RuntimeError(f"Could not find float score output in ONNX model outputs: {[o.name for o in outputs]}")
 
 
+def resolve_safe_output_paths(raw_output_dir: str, raw_model_version: str) -> tuple[Path, Path, Path, str]:
+    version_match = re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}", raw_model_version.strip())
+    if version_match is None:
+        raise ValueError(f"Invalid --model-version (expected [A-Za-z0-9._-]+): {raw_model_version!r}")
+    safe_version = version_match.group(0)
+
+    base_dir = Path.cwd().resolve()
+    candidate_dir = Path(os.path.abspath(os.path.join(str(base_dir), raw_output_dir)))
+    base_prefix = str(base_dir) + os.sep
+    if candidate_dir != base_dir and not str(candidate_dir).startswith(base_prefix):
+        raise ValueError(f"--output-dir must stay inside {base_dir}: {raw_output_dir!r}")
+
+    candidate_dir.mkdir(parents=True, exist_ok=True)
+    dir_prefix = str(candidate_dir) + os.sep
+    model_stem = f"market-anomaly-iforest-{safe_version}"
+    onnx_path = Path(os.path.abspath(os.path.join(str(candidate_dir), f"{model_stem}.onnx")))
+    meta_path = Path(os.path.abspath(os.path.join(str(candidate_dir), f"{model_stem}.json")))
+    if not str(onnx_path).startswith(dir_prefix) or not str(meta_path).startswith(dir_prefix):
+        raise ValueError("Resolved model artifact path escaped output directory.")
+
+    return candidate_dir, onnx_path, meta_path, safe_version
+
+
 def main() -> None:
     args = parse_args()
     symbols = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
-    output_dir = Path(args.output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    _, onnx_path, meta_path, safe_version = resolve_safe_output_paths(
+        args.output_dir, args.model_version
+    )
 
     training_source = args.source
     bars_by_symbol: dict[str, list[KlineBar]] = {}
@@ -351,9 +377,6 @@ def main() -> None:
     onnx_model.ir_version = 9
     onnx.checker.check_model(onnx_model)
 
-    model_stem = f"market-anomaly-iforest-{args.model_version}"
-    onnx_path = output_dir / f"{model_stem}.onnx"
-    meta_path = output_dir / f"{model_stem}.json"
     onnx.save_model(onnx_model, str(onnx_path))
 
     ort_sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
@@ -423,7 +446,7 @@ def main() -> None:
 
     metadata = {
         "modelName": "market-anomaly-iforest",
-        "modelVersion": args.model_version,
+        "modelVersion": safe_version,
         "algorithm": "IsolationForest",
         "inputName": input_name,
         "scoreOutputName": score_output_name,

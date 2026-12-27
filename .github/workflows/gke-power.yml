@@ -16,6 +16,11 @@ on:
         type: string
         required: false
         default: "2"
+      delete_ingress:
+        description: "On stop, also delete crypto-monitor-ingress to stop GCE ALB forwarding-rule charges"
+        type: boolean
+        required: true
+        default: true
 
 permissions:
   contents: read
@@ -40,6 +45,23 @@ jobs:
       - name: Set up gcloud CLI
         uses: google-github-actions/setup-gcloud@v2
 
+      - name: Fetch GKE credentials
+        uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.GKE_CLUSTER }}
+          location: ${{ env.GCP_ZONE }}
+          use_internal_ip: false
+
+      - name: Remove PDBs (and optional Ingress) before scale-to-0 drain
+        if: ${{ inputs.action == 'stop' }}
+        run: |
+          if kubectl get namespace crypto-monitor >/dev/null 2>&1; then
+            kubectl -n crypto-monitor delete pdb --all --ignore-not-found
+            if [ "${{ inputs.delete_ingress }}" = "true" ]; then
+              kubectl -n crypto-monitor delete ingress crypto-monitor-ingress --ignore-not-found
+            fi
+          fi
+
       - name: Resize GKE node pool
         run: |
           if [ "${{ inputs.action }}" = "stop" ]; then
@@ -57,3 +79,34 @@ jobs:
             --project="$GCP_PROJECT_ID" \
             --zone="$GCP_ZONE" \
             --format="table(name,currentNodeCount,status)"
+
+      - name: Restore PodDisruptionBudgets after scale-up
+        if: ${{ inputs.action == 'start' }}
+        run: |
+          if kubectl get namespace crypto-monitor >/dev/null 2>&1; then
+            printf '%s\n' \
+              'apiVersion: policy/v1' \
+              'kind: PodDisruptionBudget' \
+              'metadata:' \
+              '  name: risk-gateway-pdb' \
+              '  namespace: crypto-monitor' \
+              'spec:' \
+              '  minAvailable: 1' \
+              '  selector:' \
+              '    matchLabels:' \
+              '      app: risk-gateway' | kubectl apply -f -
+            KAFKA_REPLICAS="$(kubectl -n crypto-monitor get statefulset kafka -o jsonpath='{.spec.replicas}' 2>/dev/null || echo '0')"
+            if [ "${KAFKA_REPLICAS}" -ge 3 ] 2>/dev/null; then
+              printf '%s\n' \
+                'apiVersion: policy/v1' \
+                'kind: PodDisruptionBudget' \
+                'metadata:' \
+                '  name: kafka-pdb' \
+                '  namespace: crypto-monitor' \
+                'spec:' \
+                '  minAvailable: 2' \
+                '  selector:' \
+                '    matchLabels:' \
+                '      app: kafka' | kubectl apply -f -
+            fi
+          fi

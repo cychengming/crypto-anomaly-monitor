@@ -209,6 +209,19 @@ jobs:
           kubectl apply -f /tmp/k8s-rendered/11-flink-portfolio-risk-job.yaml
 
       - name: Print deployed cluster status
+        if: always()
         run: |
-          kubectl -n crypto-monitor get pods,svc
+          kubectl -n crypto-monitor get pods,svc,pvc || true
           kubectl -n crypto-monitor get flinkdeployment || true
+          kubectl -n crypto-monitor get events --sort-by='.lastTimestamp' | tail -n 30 || true
+
+      - name: Collect failure diagnostics
+        if: failure()
+        run: |
+          for app in collector rule-publisher risk-gateway; do
+            echo "=== DESCRIBE app=${app} ==="
+            kubectl -n crypto-monitor describe pod -l app="${app}" || true
+            echo "=== LOGS app=${app} ==="
+            kubectl -n crypto-monitor logs -l app="${app}" --all-containers --tail=80 || true
+            kubectl -n crypto-monitor logs -l app="${app}" --all-containers --previous --tail=80 || true
+          done

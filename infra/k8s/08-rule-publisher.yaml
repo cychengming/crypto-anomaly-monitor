@@ -13,6 +13,7 @@ spec:
       labels:
         app: rule-publisher
     spec:
+      enableServiceLinks: false
       containers:
         - name: rule-publisher
           image: asia-southeast1-docker.pkg.dev/<PROJECT>/crypto-monitor/rule-publisher:v1

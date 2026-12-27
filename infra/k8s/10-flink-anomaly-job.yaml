@@ -26,6 +26,7 @@ spec:
       cpu: 0.75
   podTemplate:
     spec:
+      enableServiceLinks: false
       containers:
         - name: flink-main-container
           envFrom:
@@ -57,5 +58,6 @@ spec:
       - "--starting-offsets=committed-latest"
       - "--redis-host=redis"
       - "--influx-url=http://influxdb:8086"
+      - "--checkpoint-dir=gs://<PROJECT>-flink-state/checkpoints/anomaly"
       - "--mysql-enabled=true"
       - "--dynamic-rules-enabled=true"

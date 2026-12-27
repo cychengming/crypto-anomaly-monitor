@@ -12,6 +12,7 @@ import com.crypto.monitor.common.risk.AccountRiskLimits;
 import com.crypto.monitor.common.risk.MarkPriceTick;
 import com.crypto.monitor.common.risk.PortfolioRiskEvent;
 import com.crypto.monitor.common.risk.PortfolioRiskSnapshot;
+import com.crypto.monitor.common.risk.RiskAuditEvent;
 import com.crypto.monitor.common.risk.RiskCommandEvent;
 import com.crypto.monitor.common.risk.RiskControlState;
 import com.crypto.monitor.common.risk.SimulatedFillEvent;
@@ -199,6 +200,10 @@ class AggTradeEventSerializationTest {
                 "acct-steady", "RISK_WARN", RiskControlState.ACTIVE,
                 new BigDecimal("0.025"), new BigDecimal("0.5"), new BigDecimal("97500"),
                 "Approaching drawdown", 1735100004000L));
+        assertPojoRoundTrip(RiskAuditEvent.class, new RiskAuditEvent(
+                "aud-1", "ORDER", "acct-steady", "ord-1", "BTCUSDT", "BUY",
+                new BigDecimal("0.25"), new BigDecimal("50000"), "APPROVED", "OK",
+                "gateway", 1735100005000L));
     }
 
     private static <T> void assertPojoRoundTrip(Class<T> clazz, T original) throws Exception {

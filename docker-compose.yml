@@ -44,6 +44,7 @@ services:
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic simulated-orders --partitions 6 --replication-factor 1 --config retention.ms=604800000
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic simulated-fills --partitions 6 --replication-factor 1 --config retention.ms=604800000
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic risk-commands --partitions 1 --replication-factor 1 --config retention.ms=604800000
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic risk-audit --partitions 6 --replication-factor 1 --config retention.ms=604800000
         echo "Kafka topics initialized:"
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list
 

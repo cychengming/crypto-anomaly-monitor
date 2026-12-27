@@ -12,6 +12,7 @@ public record RiskGatewayConfig(
         String ordersTopic,
         String fillsTopic,
         String commandsTopic,
+        String auditTopic,
         String mysqlUrl,
         String mysqlUser,
         String mysqlPassword,
@@ -24,6 +25,7 @@ public record RiskGatewayConfig(
         long simIntervalMs,
         String simScenario,
         String haStateStore,
+        String auditStoreMode,
         int auditBatchSize,
         long auditFlushIntervalMs,
         int httpThreads) {
@@ -35,6 +37,7 @@ public record RiskGatewayConfig(
         String ordersTopic = envOrDefault("KAFKA_SIM_ORDERS_TOPIC", KafkaTopics.SIMULATED_ORDERS);
         String fillsTopic = envOrDefault("KAFKA_SIM_FILLS_TOPIC", KafkaTopics.SIMULATED_FILLS);
         String commandsTopic = envOrDefault("KAFKA_RISK_COMMANDS_TOPIC", KafkaTopics.RISK_COMMANDS);
+        String auditTopic = envOrDefault("KAFKA_RISK_AUDIT_TOPIC", KafkaTopics.RISK_AUDIT);
         String mysqlUrl = envOrDefault(
                 "MYSQL_JDBC_URL",
                 "jdbc:mysql://localhost:3306/" + envOrDefault("MYSQL_DATABASE", "crypto_monitor")
@@ -50,6 +53,7 @@ public record RiskGatewayConfig(
         long simIntervalMs = Long.parseLong(envOrDefault("RISK_SIM_INTERVAL_MS", "2000"));
         String simScenario = envOrDefault("RISK_SIM_SCENARIO", "mixed");
         String haStateStore = envOrDefault("RISK_HA_STATE_STORE", "redis");
+        String auditStoreMode = envOrDefault("RISK_AUDIT_STORE", "kafka");
         int auditBatchSize = Integer.parseInt(envOrDefault("RISK_AUDIT_BATCH_SIZE", "100"));
         long auditFlushIntervalMs = Long.parseLong(envOrDefault("RISK_AUDIT_FLUSH_INTERVAL_MS", "50"));
         int httpThreads = Integer.parseInt(envOrDefault("RISK_HTTP_THREADS", "32"));
@@ -68,6 +72,10 @@ public record RiskGatewayConfig(
                 kafkaBootstrap = arg.substring("--kafka-bootstrap=".length());
             } else if ("--kafka-bootstrap".equals(arg) && i + 1 < args.length) {
                 kafkaBootstrap = args[++i];
+            } else if (arg.startsWith("--audit-topic=")) {
+                auditTopic = arg.substring("--audit-topic=".length());
+            } else if ("--audit-topic".equals(arg) && i + 1 < args.length) {
+                auditTopic = args[++i];
             } else if (arg.startsWith("--mysql-url=")) {
                 mysqlUrl = arg.substring("--mysql-url=".length());
             } else if ("--mysql-url".equals(arg) && i + 1 < args.length) {
@@ -116,6 +124,10 @@ public record RiskGatewayConfig(
                 haStateStore = arg.substring("--ha-state-store=".length());
             } else if ("--ha-state-store".equals(arg) && i + 1 < args.length) {
                 haStateStore = args[++i];
+            } else if (arg.startsWith("--audit-store=")) {
+                auditStoreMode = arg.substring("--audit-store=".length());
+            } else if ("--audit-store".equals(arg) && i + 1 < args.length) {
+                auditStoreMode = args[++i];
             } else if (arg.startsWith("--audit-batch-size=")) {
                 auditBatchSize = Integer.parseInt(arg.substring("--audit-batch-size=".length()));
             } else if ("--audit-batch-size".equals(arg) && i + 1 < args.length) {
@@ -140,6 +152,7 @@ public record RiskGatewayConfig(
                 ordersTopic,
                 fillsTopic,
                 commandsTopic,
+                auditTopic,
                 mysqlUrl,
                 mysqlUser,
                 mysqlPassword,
@@ -152,6 +165,7 @@ public record RiskGatewayConfig(
                 simIntervalMs,
                 simScenario.trim(),
                 haStateStore.trim(),
+                auditStoreMode.trim(),
                 auditBatchSize,
                 auditFlushIntervalMs,
                 httpThreads);

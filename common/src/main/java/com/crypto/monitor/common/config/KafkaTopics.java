@@ -11,6 +11,7 @@ public final class KafkaTopics {
     public static final String SIMULATED_ORDERS = "simulated-orders";
     public static final String SIMULATED_FILLS = "simulated-fills";
     public static final String RISK_COMMANDS = "risk-commands";
+    public static final String RISK_AUDIT = "risk-audit";
 
     private KafkaTopics() {
     }

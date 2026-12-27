@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS risk_events (
 
 CREATE TABLE IF NOT EXISTS risk_audit_log (
     id BIGINT NOT NULL AUTO_INCREMENT,
+    audit_id VARCHAR(64) NULL,
     audit_type VARCHAR(32) NOT NULL,
     account_id VARCHAR(64) NOT NULL,
     order_id VARCHAR(64) NULL,
@@ -90,6 +91,7 @@ CREATE TABLE IF NOT EXISTS risk_audit_log (
     event_time BIGINT NOT NULL,
     created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (id),
+    UNIQUE KEY uk_risk_audit_id (audit_id),
     KEY idx_risk_audit_account_time (account_id, event_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

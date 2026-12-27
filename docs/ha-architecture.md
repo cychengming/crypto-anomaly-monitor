@@ -10,7 +10,7 @@ This document summarizes the **HA hardening** implemented across the streaming a
 |---|---|---|
 | **Ingestion (`collector` + Flink)** | Active-Active `collector` pods + Flink [AggTradeDeduplicationFunction.java](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/flink-job/src/main/java/com/crypto/monitor/flink/dedup/AggTradeDeduplicationFunction.java) | Run 2 `collector` pods simultaneously on the same symbols without double-counting `WindowMetric` volume or `tradeCount`; bounded `MapState<Long, Long>` evicted via event-time cleanup timers (`600s` default). |
 | **Loop 1 Pre-Trade Risk (`risk-gateway`)** | Stateless Active-Active pods backed by [RedisLuaOmsStateStore.java](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/risk-gateway/src/main/java/com/crypto/monitor/risk/RedisLuaOmsStateStore.java) (`--ha-state-store=redis`, default) | Eliminates single-gateway SPOF and restart position drift; atomic Redis Lua scripts enforce cross-pod exposure reservation, zero double-fills, and cross-pod `CANCEL_ALL` behind a plain Kubernetes `Service`. |
-| **Audit Logging (`risk-gateway`)** | Lock-free [AsyncBatchedRiskAuditStore.java](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/risk-gateway/src/main/java/com/crypto/monitor/risk/AsyncBatchedRiskAuditStore.java) (`16,384` bounded queue + JDBC batch commits) | Eliminates the `synchronized` global MySQL monitor lock and per-order TCP handshake; noisy-neighbor bad orders cannot stall healthy accounts during MySQL latency spikes. |
+| **Audit Logging (`risk-gateway` -> Flink)** | Kafka `risk-audit` topic ([KafkaRiskAuditStore.java](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/risk-gateway/src/main/java/com/crypto/monitor/risk/KafkaRiskAuditStore.java), `--audit-store=kafka` default) + idempotent Flink [MySqlRiskAuditSink.java](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/flink-job/src/main/java/com/crypto/monitor/flink/risk/MySqlRiskAuditSink.java) (`INSERT IGNORE` on unique `audit_id`) | Zero MySQL writes on the gateway hot path, zero lost rows on `kill -9`, survives multi-hour MySQL outages with zero drops, and supports multi-consumer compliance archival. |
 | **Loop 2 Stream Processing (`flink-job`)** | Keyed checkpoints, `execId` dedup, atomic Redis Lua upserts, MySQL `ON DUPLICATE KEY UPDATE`, plus Kubernetes HA (`2` JobManagers + GCS state) | Exactly-once / idempotent sink convergence across TaskManager or JobManager failovers. |
 | **Rule Publishing (`rule-publisher`)** | Safe Active-Active or standby pods (`rule_version` monotonicity + compacted Kafka `rule-changes`) | Flink ignores stale/duplicate rule versions; collector/pipeline keeps running on last known rules even if MySQL polling pauses. |
 
@@ -26,12 +26,13 @@ flowchart LR
     GW1 -- "EVALSHA (LUA_RESERVE_ORDER / FILL / CANCEL)" --> REDIS["Redis HA (Ledger, Pending, Marks, Control State)"]
     GW2 -- "EVALSHA (Atomic Single-Threaded Execution)" --> REDIS
 
-    GW1 -- "Async Kafka Events" --> KAFKA["Kafka (sim-orders, sim-fills, risk-commands)"]
-    GW2 -- "Async Kafka Events" --> KAFKA
+    GW1 -- "Async Kafka (simulated-orders, risk-audit)" --> KAFKA["Kafka (sim-orders, sim-fills, risk-commands, risk-audit)"]
+    GW2 -- "Async Kafka (simulated-orders, risk-audit)" --> KAFKA
+    GW1 -- "Sync acks=all (.get())" --> KAFKA
+    GW2 -- "Sync acks=all (.get())" --> KAFKA
 
-    GW1 -- "Non-blocking Bounded Queue" --> AUDIT["AsyncBatchedRiskAuditStore -> JDBC Batch Commit"]
-    GW2 -- "Non-blocking Bounded Queue" --> AUDIT
-    AUDIT --> MYSQL["MySQL (risk_audit_log)"]
+    KAFKA -- "risk-audit -> Idempotent Batch Sink" --> FLINK["Flink PortfolioRiskJob (MySqlRiskAuditSink)"]
+    FLINK --> MYSQL["MySQL (risk_audit_log, risk_events)"]
 ```
 
 ### Redis Key Layout per Account
@@ -63,17 +64,15 @@ This section documents the engineering trade-offs evaluated during HA design —
 - **Rejected — Redis Distributed Locks (`SETNX` / Redlock)**: Acquiring/releasing external lock leases adds extra network RTTs per order and introduces GC-pause lease-expiry split-brain unless downstream stores validate monotonic fencing tokens. Redis Lua executes read + check + reserve atomically in one single-threaded server step with zero lease timers.
 - **Deferred — Active-Passive Sharded Gateway Pods + Kafka Replay**: Keeping OMS ledgers purely in JVM RAM per consistent-hashed `accountId` shard with Kubernetes `Lease` leader election and Kafka failover replay achieves sub-100μs hot-path latency, at the cost of leader-election/fencing/replay complexity. Revisit if moving to ultra-low-latency HFT requirements.
 
-### ADR-2: In-Memory Async Batched MySQL Queue vs. Kafka `risk-audit` Topic
-- **Chosen (Current)**: Non-blocking bounded producer-consumer batch writer ([AsyncBatchedRiskAuditStore.java](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/risk-gateway/src/main/java/com/crypto/monitor/risk/AsyncBatchedRiskAuditStore.java)): `ArrayBlockingQueue(16_384)` + `queue.offer()` (~1 μs on HTTP threads, never blocks trading on DB stalls), dual-trigger flushing (`100` rows or `50 ms`), reused persistent JDBC connection with single-transaction `executeBatch()`, and `flushLock`-guarded graceful drain on `close()`.
-- **Deferred (Given up for now) — Dedicated Kafka `risk-audit` Topic + Downstream Sink**: Publishing audit records to Kafka (`linger.ms=5`, `acks=all`) and writing to MySQL / GCS / S3 Parquet via Flink or Kafka Connect.
-- **Accepted Trade-offs**:
-  1. Hard process crash (`kill -9` / `OOMKill`) loses up to ~50 ms of buffered in-RAM audit entries (graceful `SIGTERM` drains cleanly via `close()`).
-  2. Multi-minute MySQL outages will fill the 16,384-slot buffer and drop new audit logs (`droppedCount`) rather than blocking live orders.
-- **When to Revisit**: Regulated zero-loss audit SLA, requirement to survive multi-hour MySQL downtime with zero drops, or multi-consumer compliance archiving (e.g., MySQL + immutable object storage).
+### ADR-2: Durable Kafka `risk-audit` Topic vs. In-Memory Async Batched MySQL Queue
+- **Chosen (Upgraded Default)**: Publish audit events asynchronously (`linger.ms=5`, `acks=all`) to Kafka `risk-audit` ([KafkaRiskAuditStore.java](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/risk-gateway/src/main/java/com/crypto/monitor/risk/KafkaRiskAuditStore.java), `--audit-store=kafka`), and persist idempotently into MySQL `risk_audit_log` inside Flink's `PortfolioRiskJob` ([MySqlRiskAuditSink.java](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/flink-job/src/main/java/com/crypto/monitor/risk/MySqlRiskAuditSink.java)) using `INSERT IGNORE` keyed on unique `audit_id`.
+- **Retained Fallback (`--audit-store=mysql-async`)**: Non-blocking bounded producer-consumer batch writer ([AsyncBatchedRiskAuditStore.java](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/risk-gateway/src/main/java/com/crypto/monitor/risk/AsyncBatchedRiskAuditStore.java)) with `ArrayBlockingQueue(16_384)` for lightweight single-service deployments where decoupling through Kafka is not desired (with its known ~50 ms hard-crash RAM window and queue-full drops during multi-minute MySQL outages).
+- **Why Kafka Won**: Survives `kill -9` pod crashes, buffers multi-hour MySQL downtime on Kafka brokers with zero dropped audit logs, keeps MySQL completely off `risk-gateway`'s trading path, and allows future compliance sinks (GCS/S3 Parquet) to consume the same stream.
 
-### ADR-3: Kafka Producer Sync `.get()` vs. Criticality-Split Async Callbacks
-- **Current**: [KafkaRiskEventPublisher.java](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/risk-gateway/src/main/java/com/crypto/monitor/risk/KafkaRiskEventPublisher.java) configures `acks=all` + `enable.idempotence=true` and awaits `.get()` synchronously per event.
-- **Deferred Optimization**: Split publishing semantics by event criticality — keep blocking `.get()` (and propagate/alert loudly on failure) for ledger-mutating events (`simulated-fills`, `risk-commands`), while using async batched `producer.send(record, callback)` (`linger.ms=5`, `acks=all`) for high-volume non-blocking audit/telemetry events. Revisit if per-thread Kafka RTT becomes the dominant gateway throughput bottleneck at 10k+ accounts.
+### ADR-3: Kafka Producer Criticality Split (Sync `.get()` vs. Async Batched Callbacks)
+- **Implemented**: [KafkaRiskEventPublisher.java](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/risk-gateway/src/main/java/com/crypto/monitor/risk/KafkaRiskEventPublisher.java) configures `acks=all`, `enable.idempotence=true`, `linger.ms=5`, and splits delivery by criticality:
+  - **Critical ledger & kill-switch events (`simulated-fills`, `risk-commands`)**: synchronous `.get(10s)` that logs `ERROR`, increments `criticalPublishFailures`, and throws `RiskEventPublishException` (HTTP `503 KAFKA_PUBLISH_FAILED`) instead of silently swallowing failures.
+  - **High-volume order lifecycle & audit events (`simulated-orders`, `risk-audit`)**: non-blocking async `producer.send(record, callback)` with `acks=all` broker confirmation and `asyncPublishSuccesses` / `asyncPublishFailures` telemetry.
 
 ### ADR-4: Active-Active `collector` + Flink `aggTradeId` Dedup vs. Active-Passive Collector
 - **Chosen**: Run 2+ Active-Active `collector` pods emitting identical Binance streams and deduplicate inside Flink ([AggTradeDeduplicationFunction.java](file:///c:/Users/cyche/Documents/ChatGPT/crypto-anomaly-monitor/flink-job/src/main/java/com/crypto/monitor/flink/dedup/AggTradeDeduplicationFunction.java)) using bounded keyed `MapState<Long, Long>` cleared by event-time cleanup timers (`600s` default window).

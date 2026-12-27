@@ -53,5 +53,21 @@ class RiskModelsTest {
                 "BTCUSDT:0.50");
         assertThat(objectMapper.readValue(objectMapper.writeValueAsString(snapshot), PortfolioRiskSnapshot.class))
                 .isEqualTo(snapshot);
+
+        RiskAuditEvent audit = new RiskAuditEvent(
+                "aud-1",
+                "ORDER",
+                "acct-steady",
+                "ord-1",
+                "BTCUSDT",
+                "BUY",
+                new BigDecimal("0.50"),
+                new BigDecimal("50000.00"),
+                "APPROVED",
+                "OK",
+                "gateway",
+                1_735_100_010_000L);
+        assertThat(objectMapper.readValue(objectMapper.writeValueAsString(audit), RiskAuditEvent.class))
+                .isEqualTo(audit);
     }
 }

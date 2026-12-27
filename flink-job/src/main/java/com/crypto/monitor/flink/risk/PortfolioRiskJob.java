@@ -6,6 +6,7 @@ import com.crypto.monitor.common.risk.AccountRiskLimits;
 import com.crypto.monitor.common.risk.MarkPriceTick;
 import com.crypto.monitor.common.risk.PortfolioRiskEvent;
 import com.crypto.monitor.common.risk.PortfolioRiskSnapshot;
+import com.crypto.monitor.common.risk.RiskAuditEvent;
 import com.crypto.monitor.common.risk.RiskCommandEvent;
 import com.crypto.monitor.common.risk.SimulatedFillEvent;
 import com.crypto.monitor.flink.pipeline.CryptoAnomalyPipeline;
@@ -47,6 +48,7 @@ public final class PortfolioRiskJob {
         String tradesTopic = argOrEnv(args, "--trades-topic", "KAFKA_TRADES_TOPIC", KafkaTopics.AGG_TRADES);
         String fillsTopic = argOrEnv(args, "--fills-topic", "KAFKA_SIM_FILLS_TOPIC", KafkaTopics.SIMULATED_FILLS);
         String commandsTopic = argOrEnv(args, "--commands-topic", "KAFKA_RISK_COMMANDS_TOPIC", KafkaTopics.RISK_COMMANDS);
+        String auditTopic = argOrEnv(args, "--audit-topic", "KAFKA_RISK_AUDIT_TOPIC", KafkaTopics.RISK_AUDIT);
         String groupId = argOrEnv(args, "--group-id", "PORTFOLIO_RISK_GROUP_ID", "crypto-portfolio-risk");
         String startingOffsets = argOrEnv(args, "--starting-offsets", "KAFKA_STARTING_OFFSETS", "latest");
         int parallelism = Integer.parseInt(argOrEnv(args, "--parallelism", "FLINK_PARALLELISM", "2"));
@@ -101,6 +103,7 @@ public final class PortfolioRiskJob {
         verifyPojoType(PortfolioInputEvent.class);
         verifyPojoType(PortfolioRiskSnapshot.class);
         verifyPojoType(PortfolioRiskEvent.class);
+        verifyPojoType(RiskAuditEvent.class);
 
         OffsetsInitializer offsets = switch (startingOffsets) {
             case "earliest" -> OffsetsInitializer.earliest();
@@ -175,6 +178,18 @@ public final class PortfolioRiskJob {
             outputs.riskEvents()
                     .sinkTo(new MySqlRiskEventSink(mysqlUrl, mysqlUser, mysqlPassword))
                     .name("mysql-risk-events-sink");
+
+            KafkaSource<RiskAuditEvent> auditSource = KafkaSource.<RiskAuditEvent>builder()
+                    .setBootstrapServers(kafkaBootstrap)
+                    .setTopics(auditTopic)
+                    .setGroupId(groupId + "-audit")
+                    .setStartingOffsets(offsets)
+                    .setProperty("enable.auto.commit", "false")
+                    .setValueOnlyDeserializer(new RiskAuditDeserializationSchema())
+                    .build();
+            env.fromSource(auditSource, WatermarkStrategy.noWatermarks(), "kafka-risk-audit")
+                    .sinkTo(new MySqlRiskAuditSink(mysqlUrl, mysqlUser, mysqlPassword, 50, 500L))
+                    .name("mysql-risk-audit-sink");
         }
         outputs.cancelCommands()
                 .sinkTo(new KafkaRiskCommandSink(kafkaBootstrap, commandsTopic))

@@ -76,46 +76,54 @@ public final class RiskGatewayHttpServer implements AutoCloseable {
             return;
         }
 
-        if ("/api/v1/orders".equals(path)) {
-            JsonNode body = readJson(exchange);
-            if (body == null) {
-                sendJson(exchange, 400, Map.of("error", "Invalid JSON body"));
+        try {
+            if ("/api/v1/orders".equals(path)) {
+                JsonNode body = readJson(exchange);
+                if (body == null) {
+                    sendJson(exchange, 400, Map.of("error", "Invalid JSON body"));
+                    return;
+                }
+                PreTradeRiskEngine.OrderRequest request = new PreTradeRiskEngine.OrderRequest(
+                        textOrNull(body, "accountId"),
+                        textOrNull(body, "symbol"),
+                        textOrNull(body, "side"),
+                        textOrNull(body, "orderType"),
+                        decimalOrNull(body, "quantity"),
+                        decimalOrNull(body, "limitPrice"),
+                        body.path("reduceOnly").asBoolean(false));
+                PreTradeRiskEngine.OrderDecision decision = engine.submitOrder(request);
+                sendJson(exchange, decision.httpStatus(), decision);
                 return;
             }
-            PreTradeRiskEngine.OrderRequest request = new PreTradeRiskEngine.OrderRequest(
-                    textOrNull(body, "accountId"),
-                    textOrNull(body, "symbol"),
-                    textOrNull(body, "side"),
-                    textOrNull(body, "orderType"),
-                    decimalOrNull(body, "quantity"),
-                    decimalOrNull(body, "limitPrice"),
-                    body.path("reduceOnly").asBoolean(false));
-            PreTradeRiskEngine.OrderDecision decision = engine.submitOrder(request);
-            sendJson(exchange, decision.httpStatus(), decision);
-            return;
-        }
 
-        if (path.startsWith("/api/v1/orders/") && path.endsWith("/fill")) {
-            String orderId = extractSegment(path, "/api/v1/orders/", "/fill");
-            JsonNode body = readJsonOptional(exchange);
-            BigDecimal overridePrice = body != null ? decimalOrNull(body, "fillPrice") : null;
-            Optional<SimulatedFillEvent> fill = engine.fillOrder(orderId, overridePrice);
-            if (fill.isPresent()) {
-                sendJson(exchange, 200, fill.get());
-            } else {
-                sendJson(exchange, 404, Map.of("error", "Pending order not found", "orderId", orderId));
+            if (path.startsWith("/api/v1/orders/") && path.endsWith("/fill")) {
+                String orderId = extractSegment(path, "/api/v1/orders/", "/fill");
+                JsonNode body = readJsonOptional(exchange);
+                BigDecimal overridePrice = body != null ? decimalOrNull(body, "fillPrice") : null;
+                Optional<SimulatedFillEvent> fill = engine.fillOrder(orderId, overridePrice);
+                if (fill.isPresent()) {
+                    sendJson(exchange, 200, fill.get());
+                } else {
+                    sendJson(exchange, 404, Map.of("error", "Pending order not found", "orderId", orderId));
+                }
+                return;
             }
-            return;
-        }
 
-        if (path.startsWith("/api/v1/orders/") && path.endsWith("/cancel")) {
-            String orderId = extractSegment(path, "/api/v1/orders/", "/cancel");
-            boolean canceled = engine.cancelOrder(orderId, "Manual HTTP cancel", "client");
-            if (canceled) {
-                sendJson(exchange, 200, Map.of("status", "CANCELED", "orderId", orderId));
-            } else {
-                sendJson(exchange, 404, Map.of("error", "Pending order not found", "orderId", orderId));
+            if (path.startsWith("/api/v1/orders/") && path.endsWith("/cancel")) {
+                String orderId = extractSegment(path, "/api/v1/orders/", "/cancel");
+                boolean canceled = engine.cancelOrder(orderId, "Manual HTTP cancel", "client");
+                if (canceled) {
+                    sendJson(exchange, 200, Map.of("status", "CANCELED", "orderId", orderId));
+                } else {
+                    sendJson(exchange, 404, Map.of("error", "Pending order not found", "orderId", orderId));
+                }
+                return;
             }
+        } catch (RiskEventPublishException ex) {
+            sendJson(exchange, 503, Map.of(
+                    "error", ex.getMessage(),
+                    "code", "KAFKA_PUBLISH_FAILED",
+                    "topic", ex.getTopic()));
             return;
         }
 
@@ -130,10 +138,17 @@ public final class RiskGatewayHttpServer implements AutoCloseable {
             JsonNode body = readJsonOptional(exchange);
             String actor = body != null ? textOrNull(body, "actor") : "operator";
             String reason = body != null ? textOrNull(body, "reason") : "Manual reset";
-            engine.resetControlState(accountId, actor, reason);
-            sendJson(exchange, 200, Map.of(
-                    "accountId", accountId,
-                    "controlState", controlStateStore.getControlState(accountId)));
+            try {
+                engine.resetControlState(accountId, actor, reason);
+                sendJson(exchange, 200, Map.of(
+                        "accountId", accountId,
+                        "controlState", controlStateStore.getControlState(accountId)));
+            } catch (RiskEventPublishException ex) {
+                sendJson(exchange, 503, Map.of(
+                        "error", ex.getMessage(),
+                        "code", "KAFKA_PUBLISH_FAILED",
+                        "topic", ex.getTopic()));
+            }
             return;
         }
 

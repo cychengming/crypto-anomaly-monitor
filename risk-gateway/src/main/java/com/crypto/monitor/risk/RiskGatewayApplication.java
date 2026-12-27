@@ -46,19 +46,36 @@ public final class RiskGatewayApplication {
                      config.kafkaBootstrap(),
                      config.ordersTopic(),
                      config.fillsTopic(),
-                     config.commandsTopic());
-             AsyncBatchedRiskAuditStore auditStore = new AsyncBatchedRiskAuditStore(
-                     config.mysqlUrl(),
-                     config.mysqlUser(),
-                     config.mysqlPassword(),
-                     config.auditBatchSize(),
-                     config.auditFlushIntervalMs())) {
+                     config.commandsTopic(),
+                     config.auditTopic())) {
 
             RedisMarkPriceProvider markProvider = new RedisMarkPriceProvider(jedisPool, config.maxMarkAgeMs());
             RedisControlStateStore controlStore = new RedisControlStateStore(jedisPool);
+            MySqlRiskAuditStore mysqlAuditStore = new MySqlRiskAuditStore(
+                    config.mysqlUrl(), config.mysqlUser(), config.mysqlPassword());
 
-            Map<String, AccountRiskLimits> accounts = auditStore.loadAccounts();
+            Map<String, AccountRiskLimits> accounts = mysqlAuditStore.loadAccounts();
             LOG.info("Loaded {} simulated risk account(s) from MySQL", accounts.size());
+
+            AsyncBatchedRiskAuditStore asyncMysqlStore = "mysql-async".equalsIgnoreCase(config.auditStoreMode())
+                    ? new AsyncBatchedRiskAuditStore(
+                            mysqlAuditStore,
+                            config.mysqlUrl(),
+                            config.mysqlUser(),
+                            config.mysqlPassword(),
+                            config.auditBatchSize(),
+                            config.auditFlushIntervalMs(),
+                            16_384)
+                    : null;
+
+            RiskAuditStore auditStore;
+            if ("mysql-sync".equalsIgnoreCase(config.auditStoreMode())) {
+                auditStore = mysqlAuditStore;
+            } else if ("mysql-async".equalsIgnoreCase(config.auditStoreMode())) {
+                auditStore = asyncMysqlStore;
+            } else {
+                auditStore = new KafkaRiskAuditStore(mysqlAuditStore, eventPublisher);
+            }
 
             OmsStateStore omsStateStore = "memory".equalsIgnoreCase(config.haStateStore())
                     ? new InMemoryOmsStateStore(accounts, markProvider, controlStore)
@@ -105,17 +122,21 @@ public final class RiskGatewayApplication {
                 }, "risk-gateway-shutdown"));
 
                 LOG.info(
-                        "RiskGateway HTTP server listening on port {} (haStateStore={}, httpThreads={}, auditBatchSize={}, auditFlushIntervalMs={}, maxMarkAgeMs={}, autoFillDelayMs={}, reconcileIntervalMs={})",
+                        "RiskGateway HTTP server listening on port {} (haStateStore={}, auditStore={}, auditTopic={}, httpThreads={}, maxMarkAgeMs={}, autoFillDelayMs={}, reconcileIntervalMs={})",
                         httpServer.getPort(),
                         config.haStateStore(),
+                        config.auditStoreMode(),
+                        config.auditTopic(),
                         config.httpThreads(),
-                        config.auditBatchSize(),
-                        config.auditFlushIntervalMs(),
                         config.maxMarkAgeMs(),
                         config.autoFillDelayMs(),
                         config.reconcileIntervalMs());
                 shutdownLatch.await();
                 reconcileExec.shutdownNow();
+            } finally {
+                if (asyncMysqlStore != null) {
+                    asyncMysqlStore.close();
+                }
             }
         }
     }

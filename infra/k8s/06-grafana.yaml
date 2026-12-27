@@ -3,6 +3,9 @@ kind: Service
 metadata:
   name: grafana
   namespace: crypto-monitor
+  annotations:
+    cloud.google.com/neg: '{"ingress": true}'
+    cloud.google.com/backend-config: '{"default": "grafana-backend-config"}'
 spec:
   type: ClusterIP
   selector:
@@ -46,6 +49,8 @@ spec:
                   key: GRAFANA_ADMIN_PASSWORD
             - name: GF_USERS_ALLOW_SIGN_UP
               value: "false"
+            - name: GF_LIVE_ALLOWED_ORIGINS
+              value: "*"
             - name: INFLUXDB_ORG
               valueFrom:
                 configMapKeyRef:

@@ -3,6 +3,9 @@ kind: Service
 metadata:
   name: risk-gateway
   namespace: crypto-monitor
+  annotations:
+    cloud.google.com/neg: '{"ingress": true}'
+    cloud.google.com/backend-config: '{"default": "risk-gateway-backend-config"}'
 spec:
   type: ClusterIP
   selector:

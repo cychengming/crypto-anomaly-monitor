@@ -19,7 +19,7 @@ You do **not** need `gcloud` or `helm` installed on your local Windows PC:
 2. Add the printed Variables & Secrets under **GitHub -> Settings -> Secrets and variables -> Actions**.
 3. Run the workflows from the GitHub **Actions** tab:
    - [ci.yml](../../.github/workflows/ci.yml): automatically runs `mvn -B test` and validates Kubernetes/workflow YAML on every push & PR.
-   - [deploy-gke.yml](../../.github/workflows/deploy-gke.yml): builds & pushes all 4 Docker images and deploys `00..11` to GKE (manually via **Run workflow**, or on tags `v*`).
+   - [deploy-gke.yml](../../.github/workflows/deploy-gke.yml): builds & pushes all 4 Docker images and deploys `00..12` to GKE (manually via **Run workflow**, or on tags `v*`).
    - [gke-power.yml](../../.github/workflows/gke-power.yml): 1-click **stop** (scales cluster to `0` nodes = `$0` compute) and **start** (`2` nodes).
 
 ---
@@ -99,6 +99,9 @@ helm install flink-kubernetes-operator flink-operator-repo/flink-kubernetes-oper
 # Flink HA deployments (Kubernetes HA JobManagers + GCS state backend)
 kubectl apply -f infra/k8s/10-flink-anomaly-job.yaml
 kubectl apply -f infra/k8s/11-flink-portfolio-risk-job.yaml
+
+# External GKE HTTP Ingress (exposes Grafana on / and Risk Gateway on /api/v1)
+kubectl apply -f infra/k8s/12-ingress.yaml
 ```
 
 ---
@@ -106,7 +109,14 @@ kubectl apply -f infra/k8s/11-flink-portfolio-risk-job.yaml
 ## 4. Access UIs & Run HA Chaos Drills
 
 ```bash
-# Private port-forward access ($0 Cloud LB cost)
+# Public HTTP Ingress URL (takes ~3-5 min to provision GCE ALB after first apply)
+kubectl -n crypto-monitor get ingress crypto-monitor-ingress
+```
+
+> **Cost & Security Note (`12-ingress.yaml`)**: A GKE external HTTP Load Balancer bills forwarding-rule charges (~**$0.60/day** / **~$18/month** while `crypto-monitor-ingress` exists — delete it with `kubectl -n crypto-monitor delete ingress crypto-monitor-ingress` when finished). Because Grafana becomes publicly reachable on port 80, set a strong `GRAFANA_ADMIN_PASSWORD` secret in GitHub Actions (or update `crypto-monitor-secrets`) instead of keeping the default dev password.
+
+```bash
+# Or private port-forward access from local workstation ($0 Cloud LB cost)
 kubectl -n crypto-monitor port-forward svc/grafana 3000:3000
 kubectl -n crypto-monitor port-forward svc/risk-gateway 8088:8088
 

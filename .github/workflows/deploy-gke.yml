@@ -197,6 +197,7 @@ jobs:
           kubectl apply -f /tmp/k8s-rendered/07-collector.yaml
           kubectl apply -f /tmp/k8s-rendered/08-rule-publisher.yaml
           kubectl apply -f /tmp/k8s-rendered/09-risk-gateway.yaml
+          kubectl apply -f /tmp/k8s-rendered/12-ingress.yaml
 
           kubectl -n crypto-monitor rollout status deployment/collector --timeout=180s
           kubectl -n crypto-monitor rollout status deployment/rule-publisher --timeout=180s
@@ -212,6 +213,7 @@ jobs:
         if: always()
         run: |
           kubectl -n crypto-monitor get pods,svc,pvc || true
+          kubectl -n crypto-monitor get ingress || true
           kubectl -n crypto-monitor get flinkdeployment || true
           kubectl -n crypto-monitor get events --sort-by='.lastTimestamp' | tail -n 30 || true
 

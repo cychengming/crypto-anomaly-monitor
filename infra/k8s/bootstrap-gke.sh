@@ -45,6 +45,12 @@ if ! gcloud artifacts repositories describe "$AR_REPO" --location="$REGION" >/de
     --description="Docker images for crypto-anomaly-monitor"
 fi
 
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+gcloud artifacts repositories add-iam-policy-binding "$AR_REPO" \
+  --location="$REGION" \
+  --member="serviceAccount:${PROJECT_NUMBER}-compute@developer.gserviceaccount.com" \
+  --role="roles/artifactregistry.reader" >/dev/null
+
 if ! gcloud storage buckets describe "gs://${BUCKET_NAME}" >/dev/null 2>&1; then
   gcloud storage buckets create "gs://${BUCKET_NAME}" \
     --location="$REGION" \

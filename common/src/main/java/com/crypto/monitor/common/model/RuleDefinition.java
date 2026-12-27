@@ -17,6 +17,7 @@ public class RuleDefinition implements Serializable {
     public static final String VOLUME_SURGE_1M = "VOLUME_SURGE_1M";
     public static final String RETURN_ZSCORE_1M = "RETURN_ZSCORE_1M";
     public static final String VWAP_DEVIATION_1M = "VWAP_DEVIATION_1M";
+    public static final String ML_ISOLATION_FOREST = "ML_ISOLATION_FOREST";
 
     private String ruleKey;
     private String symbol;

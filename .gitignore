@@ -30,3 +30,8 @@ logs/
 checkpoints/
 checkpoints-risk/
 savepoints/
+
+# Python ML workspace
+ml/.venv/
+**/__pycache__/
+*.pyc

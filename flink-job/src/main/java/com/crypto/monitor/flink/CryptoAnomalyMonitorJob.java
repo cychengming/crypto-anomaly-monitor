@@ -1,6 +1,7 @@
 package com.crypto.monitor.flink;
 
 import com.crypto.monitor.common.model.AggTradeEvent;
+import com.crypto.monitor.common.model.MlAnomalyScoreEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.RuleDefinition;
 import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
@@ -16,6 +17,7 @@ import com.crypto.monitor.flink.rules.MySqlRuleSnapshotLoader;
 import com.crypto.monitor.flink.rules.StaticRuleSnapshotLoader;
 import com.crypto.monitor.flink.serialization.AggTradeDeserializationSchema;
 import com.crypto.monitor.flink.serialization.RuleDefinitionDeserializationSchema;
+import com.crypto.monitor.flink.sink.InfluxDbMlAnomalySink;
 import com.crypto.monitor.flink.sink.InfluxDbPipelineHealthSink;
 import com.crypto.monitor.flink.sink.InfluxDbWindowMetricSink;
 import com.crypto.monitor.flink.sink.MySqlAlertSink;
@@ -65,6 +67,7 @@ public final class CryptoAnomalyMonitorJob {
         verifyPojoType(ThresholdAlert.class);
         verifyPojoType(PipelineHealthEvent.class);
         verifyPojoType(AlertSuppressionState.class);
+        verifyPojoType(MlAnomalyScoreEvent.class);
 
         OffsetsInitializer offsetsInitializer = resolveOffsetsInitializer(jobConfig.startingOffsets());
 
@@ -92,7 +95,7 @@ public final class CryptoAnomalyMonitorJob {
                         + "priceThreshold={}, volumeSurgeMultiplier={}, zScoreThreshold={}, vwapThreshold={}, "
                         + "warmupMin={}, historyMin={}, alertCooldownMs={}, influxEnabled={}, "
                         + "mysqlEnabled={}, redisEnabled={} (batch={},flushMs={}), webhookEnabled={}, "
-                        + "influx={}/{}/{},{})",
+                        + "onnxEnabled={} (modelPath={}), influx={}/{}/{},{})",
                 jobConfig.kafkaBootstrap(),
                 jobConfig.kafkaTopic(),
                 jobConfig.rulesTopic(),
@@ -118,6 +121,10 @@ public final class CryptoAnomalyMonitorJob {
                 jobConfig.redisBatchSize(),
                 jobConfig.redisFlushMs(),
                 jobConfig.webhookUrl() != null && !jobConfig.webhookUrl().isBlank(),
+                jobConfig.onnxEnabled(),
+                (jobConfig.onnxModelPath() == null || jobConfig.onnxModelPath().isBlank())
+                        ? "classpath"
+                        : jobConfig.onnxModelPath(),
                 jobConfig.influxUrl(),
                 jobConfig.influxOrg(),
                 jobConfig.influxBucket(),
@@ -166,7 +173,11 @@ public final class CryptoAnomalyMonitorJob {
                 jobConfig.baselineWarmupMinutes(),
                 jobConfig.baselineHistoryMinutes(),
                 fallbackLoader,
-                jobConfig.pinnedRuleVersion());
+                jobConfig.pinnedRuleVersion(),
+                jobConfig.onnxEnabled(),
+                jobConfig.onnxModelPath(),
+                jobConfig.onnxWarnThreshold(),
+                jobConfig.onnxCriticalThreshold());
 
         if (jobConfig.influxEnabled()) {
             outputs.windowMetrics()
@@ -178,6 +189,18 @@ public final class CryptoAnomalyMonitorJob {
                             jobConfig.influxBatchSize(),
                             jobConfig.influxFlushMs()))
                     .name("influxdb-window-metrics-sink");
+
+            if (jobConfig.onnxEnabled()) {
+                outputs.mlAnomalyScores()
+                        .sinkTo(new InfluxDbMlAnomalySink(
+                                jobConfig.influxUrl(),
+                                jobConfig.influxOrg(),
+                                jobConfig.influxBucket(),
+                                jobConfig.influxToken(),
+                                jobConfig.influxBatchSize(),
+                                jobConfig.influxFlushMs()))
+                        .name("influxdb-ml-anomaly-scores-sink");
+            }
         }
 
         if (jobConfig.redisEnabled()) {

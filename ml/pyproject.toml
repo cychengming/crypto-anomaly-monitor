@@ -1,0 +1,17 @@
+[project]
+name = "crypto-anomaly-ml"
+version = "0.1.0"
+description = "Offline Isolation Forest training and ONNX export for Stage 7 crypto anomaly detection"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26.0,<3.0.0",
+    "scikit-learn>=1.5.0,<1.7.0",
+    "skl2onnx>=1.17.0,<1.19.0",
+    "onnx>=1.16.0,<1.18.0",
+    "onnxruntime>=1.19.0,<1.22.0",
+    "protobuf>=4.25.0,<6.0.0",
+    "requests>=2.31.0,<3.0.0",
+]
+
+[tool.uv]
+package = false

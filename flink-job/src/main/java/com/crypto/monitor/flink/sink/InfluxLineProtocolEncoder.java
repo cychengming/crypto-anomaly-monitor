@@ -1,12 +1,14 @@
 package com.crypto.monitor.flink.sink;
 
+import com.crypto.monitor.common.model.MlAnomalyScoreEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.WindowMetric;
 import com.crypto.monitor.common.risk.PortfolioRiskSnapshot;
 import java.math.BigDecimal;
 
 /**
- * Encodes {@link WindowMetric} and {@link PipelineHealthEvent} instances into InfluxDB 2.x Line Protocol (ms precision).
+ * Encodes {@link WindowMetric}, {@link PipelineHealthEvent}, {@link PortfolioRiskSnapshot}, and
+ * {@link MlAnomalyScoreEvent} instances into InfluxDB 2.x Line Protocol (ms precision).
  */
 public final class InfluxLineProtocolEncoder {
 
@@ -71,6 +73,25 @@ public final class InfluxLineProtocolEncoder {
         appendDecimalField(sb, "margin_utilization", snap.getMarginUtilization()).append(',');
         appendDecimalField(sb, "drawdown_pct", snap.getDrawdownPct());
         sb.append(' ').append(snap.getEventTime());
+        return sb.toString();
+    }
+
+    public static String encodeMlAnomalyScore(MlAnomalyScoreEvent event) {
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("ml_anomaly_scores");
+        sb.append(",symbol=").append(escapeTagValue(event.getSymbol()));
+        sb.append(",model_version=").append(escapeTagValue(event.getModelVersion()));
+        sb.append(",severity=").append(escapeTagValue(event.getSeverity()));
+        sb.append(' ');
+        appendDecimalField(sb, "anomaly_score", event.getAnomalyScore()).append(',');
+        appendDecimalField(sb, "raw_score", event.getRawScore()).append(',');
+        sb.append("is_anomaly=").append(event.isAnomaly()).append(',');
+        sb.append("inference_latency_us=").append(event.getInferenceLatencyUs()).append("i,");
+        appendDecimalField(sb, "price_change_1m", event.getPriceChange1m()).append(',');
+        appendDecimalField(sb, "high_low_spread", event.getHighLowSpread()).append(',');
+        appendDecimalField(sb, "volume_ratio", event.getVolumeRatio()).append(',');
+        appendDecimalField(sb, "trade_count_ratio", event.getTradeCountRatio());
+        sb.append(' ').append(event.getEventTime());
         return sb.toString();
     }
 

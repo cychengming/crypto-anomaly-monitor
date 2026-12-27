@@ -161,6 +161,24 @@ java -jar risk-gateway/target/risk-gateway-0.1.0-SNAPSHOT.jar \
 - **HA Hardening**: `risk-gateway` defaults to `--ha-state-store=redis` (atomic Redis Lua check-and-reserve) and `--audit-store=kafka` (async batched `risk-audit` Kafka stream persisted idempotently to MySQL by Flink `PortfolioRiskJob`, while critical `simulated-fills` and `risk-commands` use fail-loud sync `acks=all`), and Flink deduplicates `aggTradeId` per symbol for Active-Active `collector` pods. Pass `--ha-state-store=memory` or `--audit-store=mysql-async` for standalone mode. See [docs/stage6-simulated-risk-design.md](docs/stage6-simulated-risk-design.md) and [docs/ha-architecture.md](docs/ha-architecture.md).
 - **Grafana**: Open **Simulated Portfolio Risk - Overview** at `http://localhost:3000` (`acct-steady`, `acct-noisy`, `acct-aggressive`).
 
+## Stage 7 Real-Time Multivariate Market Anomaly Scoring (ONNX)
+
+`CryptoAnomalyMonitorJob` embeds Microsoft ONNX Runtime (`com.microsoft.onnxruntime:onnxruntime`) to score a global 7-feature Isolation Forest model (`models/market-anomaly-iforest-v1.onnx` + `.json`) alongside Stage 4 deterministic rules.
+
+```bash
+# Train / re-export the global Isolation Forest ONNX artifact via uv (or pass --source=synthetic offline)
+uv run --project ml python ml/train_isolation_forest.py --source=binance --days=3 --output-dir=models
+
+# Run Flink with an external ONNX model override (or omit --onnx-model-path to use bundled classpath default)
+java -jar flink-job/target/flink-job-0.1.0-SNAPSHOT.jar \
+  --kafka-bootstrap=localhost:9092 \
+  --onnx-enabled=true \
+  --onnx-model-path=models/market-anomaly-iforest-v1.onnx
+```
+
+- **CLI Flags & Env**: `--onnx-enabled` (`ONNX_ENABLED=true`), `--onnx-model-path` (`ONNX_MODEL_PATH=""`), `--onnx-warn-threshold` (`ONNX_WARN_THRESHOLD`), and `--onnx-critical-threshold` (`ONNX_CRITICAL_THRESHOLD`).
+- **Outputs**: Continuous `ml_anomaly_scores` points (`anomaly_score`, `inference_latency_us`) in InfluxDB -> **Crypto Anomaly Monitor - Overview** Grafana panels, `ml_anomaly_score` / `ml_model_version` fields in Redis `market:latest:<symbol>`, and `ML_ISOLATION_FOREST` `WARN`/`CRITICAL` alerts routed through `AlertSuppressionProcessFunction` to MySQL & Webhook. See [docs/stage7-onnx-anomaly-design.md](docs/stage7-onnx-anomaly-design.md).
+
 ## Container Images (Docker / GKE)
 
 Build both production images from the repository root:

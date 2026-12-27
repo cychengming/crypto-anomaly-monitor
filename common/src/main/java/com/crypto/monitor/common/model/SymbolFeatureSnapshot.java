@@ -19,6 +19,12 @@ public class SymbolFeatureSnapshot {
     private BigDecimal volumeBaselineMean;
     private BigDecimal vwap1m;
     private long tradeCount1m;
+    private long windowStart;
+    private boolean containsBackfilled;
+    private BigDecimal highLowSpread;
+    private BigDecimal tradeCountBaselineMean;
+    private BigDecimal mlAnomalyScore;
+    private String mlModelVersion;
 
     public SymbolFeatureSnapshot() {
     }
@@ -44,6 +50,27 @@ public class SymbolFeatureSnapshot {
         this.volumeBaselineMean = volumeBaselineMean;
         this.vwap1m = vwap1m;
         this.tradeCount1m = tradeCount1m;
+    }
+
+    public SymbolFeatureSnapshot copy() {
+        SymbolFeatureSnapshot copy = new SymbolFeatureSnapshot(
+                symbol,
+                eventTime,
+                latestPrice,
+                priceChange1m,
+                priceChange5m,
+                priceChange15m,
+                volume1m,
+                volumeBaselineMean,
+                vwap1m,
+                tradeCount1m);
+        copy.setWindowStart(windowStart);
+        copy.setContainsBackfilled(containsBackfilled);
+        copy.setHighLowSpread(highLowSpread);
+        copy.setTradeCountBaselineMean(tradeCountBaselineMean);
+        copy.setMlAnomalyScore(mlAnomalyScore);
+        copy.setMlModelVersion(mlModelVersion);
+        return copy;
     }
 
     public static SymbolFeatureSnapshot fromWindowMetric(WindowMetric metric) {
@@ -140,6 +167,54 @@ public class SymbolFeatureSnapshot {
         this.tradeCount1m = tradeCount1m;
     }
 
+    public long getWindowStart() {
+        return windowStart;
+    }
+
+    public void setWindowStart(long windowStart) {
+        this.windowStart = windowStart;
+    }
+
+    public boolean isContainsBackfilled() {
+        return containsBackfilled;
+    }
+
+    public void setContainsBackfilled(boolean containsBackfilled) {
+        this.containsBackfilled = containsBackfilled;
+    }
+
+    public BigDecimal getHighLowSpread() {
+        return highLowSpread;
+    }
+
+    public void setHighLowSpread(BigDecimal highLowSpread) {
+        this.highLowSpread = highLowSpread;
+    }
+
+    public BigDecimal getTradeCountBaselineMean() {
+        return tradeCountBaselineMean;
+    }
+
+    public void setTradeCountBaselineMean(BigDecimal tradeCountBaselineMean) {
+        this.tradeCountBaselineMean = tradeCountBaselineMean;
+    }
+
+    public BigDecimal getMlAnomalyScore() {
+        return mlAnomalyScore;
+    }
+
+    public void setMlAnomalyScore(BigDecimal mlAnomalyScore) {
+        this.mlAnomalyScore = mlAnomalyScore;
+    }
+
+    public String getMlModelVersion() {
+        return mlModelVersion;
+    }
+
+    public void setMlModelVersion(String mlModelVersion) {
+        this.mlModelVersion = mlModelVersion;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -150,6 +225,8 @@ public class SymbolFeatureSnapshot {
         }
         return eventTime == that.eventTime
                 && tradeCount1m == that.tradeCount1m
+                && windowStart == that.windowStart
+                && containsBackfilled == that.containsBackfilled
                 && Objects.equals(symbol, that.symbol)
                 && Objects.equals(latestPrice, that.latestPrice)
                 && Objects.equals(priceChange1m, that.priceChange1m)
@@ -157,7 +234,11 @@ public class SymbolFeatureSnapshot {
                 && Objects.equals(priceChange15m, that.priceChange15m)
                 && Objects.equals(volume1m, that.volume1m)
                 && Objects.equals(volumeBaselineMean, that.volumeBaselineMean)
-                && Objects.equals(vwap1m, that.vwap1m);
+                && Objects.equals(vwap1m, that.vwap1m)
+                && Objects.equals(highLowSpread, that.highLowSpread)
+                && Objects.equals(tradeCountBaselineMean, that.tradeCountBaselineMean)
+                && Objects.equals(mlAnomalyScore, that.mlAnomalyScore)
+                && Objects.equals(mlModelVersion, that.mlModelVersion);
     }
 
     @Override
@@ -172,7 +253,13 @@ public class SymbolFeatureSnapshot {
                 volume1m,
                 volumeBaselineMean,
                 vwap1m,
-                tradeCount1m);
+                tradeCount1m,
+                windowStart,
+                containsBackfilled,
+                highLowSpread,
+                tradeCountBaselineMean,
+                mlAnomalyScore,
+                mlModelVersion);
     }
 
     @Override
@@ -188,6 +275,12 @@ public class SymbolFeatureSnapshot {
                 + ", volumeBaselineMean=" + volumeBaselineMean
                 + ", vwap1m=" + vwap1m
                 + ", tradeCount1m=" + tradeCount1m
+                + ", windowStart=" + windowStart
+                + ", containsBackfilled=" + containsBackfilled
+                + ", highLowSpread=" + highLowSpread
+                + ", tradeCountBaselineMean=" + tradeCountBaselineMean
+                + ", mlAnomalyScore=" + mlAnomalyScore
+                + ", mlModelVersion='" + mlModelVersion + '\''
                 + '}';
     }
 }

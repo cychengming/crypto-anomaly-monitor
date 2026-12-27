@@ -55,6 +55,16 @@ public class RedisLatestStateSink implements Sink<SymbolFeatureSnapshot> {
                 else
                     redis.call('HDEL', key, 'volume_baseline_mean')
                 end
+                if ARGV[11] ~= '' then
+                    redis.call('HSET', key, 'ml_anomaly_score', ARGV[11])
+                else
+                    redis.call('HDEL', key, 'ml_anomaly_score')
+                end
+                if ARGV[12] ~= '' then
+                    redis.call('HSET', key, 'ml_model_version', ARGV[12])
+                else
+                    redis.call('HDEL', key, 'ml_model_version')
+                end
                 redis.call('EXPIRE', key, tonumber(ARGV[7]))
                 return 1
             end
@@ -235,7 +245,9 @@ public class RedisLatestStateSink implements Sink<SymbolFeatureSnapshot> {
                     Integer.toString(ttlSeconds),
                     plainOrEmpty(snapshot.getPriceChange5m()),
                     plainOrEmpty(snapshot.getPriceChange15m()),
-                    plainOrEmpty(snapshot.getVolumeBaselineMean()));
+                    plainOrEmpty(snapshot.getVolumeBaselineMean()),
+                    plainOrEmpty(snapshot.getMlAnomalyScore()),
+                    stringOrEmpty(snapshot.getMlModelVersion()));
         }
 
         private Jedis ensureClient() {
@@ -266,6 +278,10 @@ public class RedisLatestStateSink implements Sink<SymbolFeatureSnapshot> {
 
         private static String plainOrEmpty(BigDecimal value) {
             return value != null ? value.toPlainString() : "";
+        }
+
+        private static String stringOrEmpty(String value) {
+            return value != null ? value : "";
         }
     }
 }

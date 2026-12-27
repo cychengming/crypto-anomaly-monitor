@@ -1,6 +1,7 @@
 package com.crypto.monitor.flink.pipeline;
 
 import com.crypto.monitor.common.model.AggTradeEvent;
+import com.crypto.monitor.common.model.MlAnomalyScoreEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.RuleDefinition;
 import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
@@ -10,6 +11,7 @@ import com.crypto.monitor.flink.alert.AlertSuppressionProcessFunction;
 import com.crypto.monitor.flink.config.JobConfig;
 import com.crypto.monitor.flink.dedup.AggTradeDeduplicationFunction;
 import com.crypto.monitor.flink.metrics.ThroughputAndSkewMonitor;
+import com.crypto.monitor.flink.ml.OnnxAnomalyScoringFunction;
 import com.crypto.monitor.flink.rules.AdaptiveRuleEvaluationFunction;
 import com.crypto.monitor.flink.rules.RuleSnapshotLoader;
 import com.crypto.monitor.flink.rules.StaticRuleSnapshotLoader;
@@ -52,7 +54,8 @@ public final class CryptoAnomalyPipeline {
             DataStream<SymbolFeatureSnapshot> featureSnapshots,
             DataStream<AggTradeEvent> lateTrades,
             DataStream<PipelineHealthEvent> lateHealthEvents,
-            DataStream<ThresholdAlert> alerts) {
+            DataStream<ThresholdAlert> alerts,
+            DataStream<MlAnomalyScoreEvent> mlAnomalyScores) {
     }
 
     public static void configureCheckpointing(Configuration flinkConfig, JobConfig jobConfig) {
@@ -118,6 +121,34 @@ public final class CryptoAnomalyPipeline {
             int baselineHistoryMinutes,
             RuleSnapshotLoader fallbackLoader,
             Integer pinnedRuleVersion) {
+        return build(
+                trades,
+                ruleChanges,
+                allowedLateness,
+                alertCooldown,
+                baselineWarmupMinutes,
+                baselineHistoryMinutes,
+                fallbackLoader,
+                pinnedRuleVersion,
+                false,
+                "",
+                null,
+                null);
+    }
+
+    public static PipelineOutputs build(
+            DataStream<AggTradeEvent> trades,
+            DataStream<RuleDefinition> ruleChanges,
+            Duration allowedLateness,
+            Duration alertCooldown,
+            int baselineWarmupMinutes,
+            int baselineHistoryMinutes,
+            RuleSnapshotLoader fallbackLoader,
+            Integer pinnedRuleVersion,
+            boolean onnxEnabled,
+            String onnxModelPath,
+            Double onnxWarnThreshold,
+            Double onnxCriticalThreshold) {
         SingleOutputStreamOperator<WindowMetric> windowMetrics = trades
                 .filter(event -> event != null && event.getSymbol() != null)
                 .name("filter-valid-trades")
@@ -158,15 +189,37 @@ public final class CryptoAnomalyPipeline {
                         pinnedRuleVersion))
                 .name("adaptive-rule-evaluation");
 
-        DataStream<SymbolFeatureSnapshot> featureSnapshots =
+        DataStream<SymbolFeatureSnapshot> rawFeatureSnapshots =
                 evaluatedAlerts.getSideOutput(AdaptiveRuleEvaluationFunction.FEATURE_SNAPSHOT_TAG);
 
+        SingleOutputStreamOperator<MlAnomalyScoreEvent> mlAnomalyScores = rawFeatureSnapshots
+                .keyBy(SymbolFeatureSnapshot::getSymbol)
+                .process(new OnnxAnomalyScoringFunction(
+                        onnxEnabled,
+                        onnxModelPath,
+                        onnxWarnThreshold,
+                        onnxCriticalThreshold,
+                        alertCooldown.toMillis()))
+                .name("onnx-isolation-forest-scoring");
+
+        DataStream<SymbolFeatureSnapshot> featureSnapshots =
+                mlAnomalyScores.getSideOutput(OnnxAnomalyScoringFunction.ENRICHED_SNAPSHOT_TAG);
+        DataStream<ThresholdAlert> mlAlerts =
+                mlAnomalyScores.getSideOutput(OnnxAnomalyScoringFunction.ML_ALERT_TAG);
+
         DataStream<ThresholdAlert> alerts = evaluatedAlerts
+                .union(mlAlerts)
                 .keyBy(alert -> alert.getSymbol() + ":" + alert.getRuleName())
                 .process(new AlertSuppressionProcessFunction(alertCooldown.toMillis()))
                 .name("event-time-alert-suppression");
 
-        return new PipelineOutputs(windowMetrics, featureSnapshots, lateTrades, lateHealthEvents, alerts);
+        return new PipelineOutputs(
+                windowMetrics,
+                featureSnapshots,
+                lateTrades,
+                lateHealthEvents,
+                alerts,
+                mlAnomalyScores);
     }
 
     public static DataStream<RuleDefinition> emptyRuleStream(DataStream<AggTradeEvent> trades) {

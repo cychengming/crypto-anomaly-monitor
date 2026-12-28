@@ -1,0 +1,236 @@
+name: AI Code Review
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Pull Request number to review"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ai-code-review-${{ github.event.pull_request.number || github.event.inputs.pr_number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  ai-code-review:
+    name: AI Code Review
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve PR metadata and run AI diff review
+        id: review
+        shell: python3 {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL || 'deepseek-chat' }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER_INPUT: ${{ github.event.inputs.pr_number }}
+          PR_NUMBER_EVENT: ${{ github.event.pull_request.number }}
+        run: |
+          import json
+          import os
+          import subprocess
+          import sys
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+          pr_number = (os.environ.get("PR_NUMBER_EVENT") or os.environ.get("PR_NUMBER_INPUT") or "").strip()
+          if not pr_number or not pr_number.isdigit():
+              print("::error::Missing or invalid PR number.")
+              sys.exit(1)
+
+          def write_output(key, value):
+              out = os.environ.get("GITHUB_OUTPUT")
+              if out:
+                  with open(out, "a", encoding="utf-8") as handle:
+                      handle.write(f"{key}={value}\n")
+
+          if not api_key:
+              summary = (
+                  "### AI Code Review\n\n"
+                  "Skipped AI diff review because repository secret `DEEPSEEK_API_KEY` is not configured.\n"
+                  "PR Auto-Merge Bot remains **fail-closed** until `DEEPSEEK_API_KEY` is configured and a `VERDICT: PASS` review is posted for the head SHA."
+              )
+              print(summary)
+              step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+              if step_summary:
+                  with open(step_summary, "a", encoding="utf-8") as handle:
+                      handle.write(summary + "\n")
+              write_output("should_comment", "false")
+              sys.exit(0)
+
+          repo = os.environ["REPO"]
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/pulls/{pr_number}",
+              headers={
+                  "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                  "Accept": "application/vnd.github+json",
+              },
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              pr = json.loads(resp.read().decode("utf-8"))
+
+          if pr.get("head", {}).get("repo", {}).get("full_name") != repo:
+              print("::error::External fork PRs are not eligible for AI code review.")
+              sys.exit(1)
+
+          base_sha = pr["base"]["sha"]
+          head_sha = pr["head"]["sha"]
+
+          diff_req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/pulls/{pr_number}",
+              headers={
+                  "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                  "Accept": "application/vnd.github.v3.diff",
+              },
+          )
+          with urllib.request.urlopen(diff_req, timeout=30) as resp:
+              diff_text = resp.read().decode("utf-8", errors="replace")
+
+          max_diff_chars = 55000
+          truncated_note = ""
+          if len(diff_text) > max_diff_chars:
+              diff_text = diff_text[:max_diff_chars]
+              truncated_note = "\n\n[Diff truncated at 55,000 chars for token safety.]"
+
+          agents_rules = ""
+          agents_path = Path("AGENTS.md")
+          if agents_path.exists():
+              agents_rules = agents_path.read_text(encoding="utf-8", errors="replace")[:8000]
+
+          system_prompt = (
+              "You are an independent principal code reviewer for crypto-anomaly-monitor.\n"
+              "Review ONLY the provided PR diff for real BLOCKER, HIGH, or MEDIUM defects:\n"
+              "1. Flink strict POJO / pipeline.generic-types=false violations (Java records or Kryo types in state/streams).\n"
+              "2. Non-transient native/client resources in Flink operators or closing OrtEnvironment.getEnvironment().\n"
+              "3. Weakened Active-Active dedup, Redis Lua OMS atomicity, or silent swallowing on critical Kafka acks=all publishes.\n"
+              "4. Security flaws: SQL/command injection, path traversal (S8707), secret exposure, unescaped shell interpolation.\n"
+              "5. Kubernetes hazards: missing enableServiceLinks:false on app/Flink/Kafka specs or broken PDB/KRaft quorum settings.\n"
+              "Ignore minor style nits. Cite exact file paths and lines from the diff only.\n"
+              "End your response with an exact final line: either `VERDICT: PASS` (zero BLOCKER/HIGH issues) or `VERDICT: FAIL`."
+          )
+
+          user_prompt = (
+              f"Repository rules (AGENTS.md):\n{agents_rules}\n\n"
+              f"PR #{pr_number}: {pr.get('title', '')}\nHead SHA: {head_sha}\nBase SHA: {base_sha}\n\n"
+              f"Diff:\n```diff\n{diff_text}{truncated_note}\n```"
+          )
+
+          payload = json.dumps(
+              {
+                  "model": os.environ["AI_REVIEW_MODEL"],
+                  "temperature": 0.1,
+                  "messages": [
+                      {"role": "system", "content": system_prompt},
+                      {"role": "user", "content": user_prompt},
+                  ],
+              }
+          ).encode("utf-8")
+
+          ai_req = urllib.request.Request(
+              "https://api.deepseek.com/chat/completions",
+              data=payload,
+              headers={
+                  "Authorization": f"Bearer {api_key}",
+                  "Content-Type": "application/json",
+              },
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(ai_req, timeout=90) as resp:
+                  ai_resp = json.loads(resp.read().decode("utf-8"))
+          except urllib.error.HTTPError as exc:
+              err_body = exc.read().decode("utf-8", errors="replace")
+              print(f"::error::DeepSeek API HTTP {exc.code}: {err_body}")
+              sys.exit(1)
+
+          review_text = ai_resp["choices"][0]["message"]["content"].strip()
+          lines = [ln.strip() for ln in review_text.splitlines() if ln.strip()]
+          last_line = lines[-1].upper() if lines else ""
+          passed = last_line == "VERDICT: PASS"
+
+          marker = f"<!-- ai-code-review -->"
+          pass_marker = f"<!-- ai-code-review:pass:{head_sha} -->" if passed else f"<!-- ai-code-review:fail:{head_sha} -->"
+          report = "\n".join(
+              [
+                  marker,
+                  pass_marker,
+                  f"### AI Code Review (`{head_sha[:7]}`)",
+                  "",
+                  review_text,
+              ]
+          )
+          Path("ai-review-report.md").write_text(report, encoding="utf-8")
+          Path("ai-review-pr.txt").write_text(pr_number, encoding="utf-8")
+
+          step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if step_summary:
+              with open(step_summary, "a", encoding="utf-8") as handle:
+                  handle.write(report + "\n")
+
+          write_output("should_comment", "true")
+          write_output("passed", "true" if passed else "false")
+
+      - name: Post or update sticky AI review comment
+        if: always() && steps.review.outputs.should_comment == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('ai-review-report.md', 'utf8');
+            const issue_number = Number(fs.readFileSync('ai-review-pr.txt', 'utf8').trim());
+            const marker = '<!-- ai-code-review -->';
+            const { owner, repo } = context.repo;
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+            });
+            const existing = comments.find(
+              (c) => c.user && c.user.type === 'Bot' && c.body && c.body.includes(marker)
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
+
+      - name: Fail job when AI review reports BLOCKER or HIGH defects
+        if: steps.review.outputs.should_comment == 'true' && steps.review.outputs.passed != 'true'
+        run: |
+          echo "::error::AI Code Review did not return VERDICT: PASS."
+          exit 1

@@ -46,9 +46,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Check whether PR Merge Bot GitHub App secrets are configured
+        id: app-config
+        env:
+          APP_ID: ${{ secrets.PR_MERGE_BOT_APP_ID }}
+          APP_KEY: ${{ secrets.PR_MERGE_BOT_PRIVATE_KEY }}
+        run: |
+          if [ -n "$APP_ID" ] && [ -n "$APP_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create PR Merge Bot GitHub App token (when configured)
         id: bot-app-token
-        if: ${{ secrets.PR_MERGE_BOT_APP_ID != '' && secrets.PR_MERGE_BOT_PRIVATE_KEY != '' }}
+        if: steps.app-config.outputs.configured == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
           app-id: ${{ secrets.PR_MERGE_BOT_APP_ID }}
@@ -58,8 +70,7 @@ jobs:
         uses: actions/github-script@v7
         env:
           PR_NUMBER_INPUT: ${{ github.event.inputs.pr_number }}
-          BOT_APP_TOKEN: ${{ steps.bot-app-token.outputs.token }}
-          HAS_BOT_APP: ${{ steps.bot-app-token.outputs.token != '' && 'true' || 'false' }}
+          HAS_BOT_APP: ${{ steps.app-config.outputs.configured }}
         with:
           github-token: ${{ steps.bot-app-token.outputs.token || github.token }}
           script: |

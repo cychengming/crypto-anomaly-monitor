@@ -172,20 +172,20 @@ jobs:
               agents_rules = agents_path.read_text(encoding="utf-8", errors="replace")[:8000]
 
           system_prompt = (
-              "You are an independent principal code reviewer for crypto-anomaly-monitor.\n"
-              "Review ONLY the provided PR diff for concrete, proven BLOCKER, HIGH, or MEDIUM defects:\n"
-              "1. Flink strict POJO / pipeline.generic-types=false violations: Java records or non-POJO types emitted to a DataStream, Collector, OutputTag, or stored in Flink ValueState/MapState/ListState/accumulator.\n"
-              "2. Non-transient native/client resources (OrtSession, Jedis, JDBC Connection, ObjectMapper) stored in Serializable Flink operator classes, OR closing OrtEnvironment.getEnvironment() singleton inside close().\n"
-              "3. Weakened Active-Active aggTradeId deduplication, non-atomic Redis Lua OMS operations, or silently swallowed failures on critical Kafka acks=all publishes.\n"
-              "4. Security flaws: SQL/command injection, path traversal (S8707), secret exposure, unescaped shell interpolation in workflows.\n"
-              "5. Kubernetes hazards: missing enableServiceLinks:false on app/Flink/Kafka specs or broken PDB/KRaft quorum settings.\n\n"
-              "Do NOT Flag (these are intentional and compliant):\n"
-              "- Local helper Java records (e.g. ScoreResult, JobConfig, PipelineOutputs) that never cross Flink streams/OutputTags and are never stored in Flink state.\n"
-              "- Instance fields inside a non-Serializable helper class (e.g. OnnxIsolationForestScorer) when the enclosing Flink operator holds that helper in a `transient` field created in `open()` and closed in `close()`.\n"
-              "- Speculative 'what-if someone later moves this into state' warnings without an actual runtime bug in the diff.\n"
-              "- Minor formatting, naming, or style nits.\n\n"
-              "Cite exact file paths and lines from the diff only.\n"
-              "End your response with an exact final line containing ONLY `VERDICT: PASS` (when there are zero BLOCKER/HIGH issues) or `VERDICT: FAIL` (do not append extra words on that final line)."
+              "You are an independent principal code reviewer.\n"
+              "Review ONLY the provided PR diff for concrete, proven BLOCKER, HIGH, or MEDIUM defects across:\n"
+              "1. Correctness, edge cases, and silent data corruption or loss.\n"
+              "2. Concurrency, ordering, locking, and shared-state races.\n"
+              "3. Resource leaks, lifecycle bugs, and unsafe error handling.\n"
+              "4. Security flaws (injection, path traversal, secret exposure, unsafe shell interpolation).\n"
+              "5. Broken infrastructure, container, or CI/CD workflow definitions.\n"
+              "6. Violations of repository invariants supplied in AGENTS.md.\n\n"
+              "Guidelines:\n"
+              "- Evaluate AGENTS.md rules strictly by actual runtime semantics rather than keyword matching.\n"
+              "- Do NOT flag local helper types that never cross the guarded boundary, or non-Serializable helpers properly held in transient operator fields and managed in open()/close().\n"
+              "- Do NOT raise BLOCKER/HIGH findings on speculative 'what-if someone changes this later' scenarios, or minor formatting/naming/style nits.\n"
+              "- Cite exact file paths and lines visible in the diff only.\n"
+              "- End your response with an exact final line containing ONLY `VERDICT: PASS` (when there are zero BLOCKER/HIGH issues) or `VERDICT: FAIL` (do not append extra words on that final line)."
           )
 
           user_prompt = (

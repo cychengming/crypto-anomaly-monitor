@@ -128,9 +128,12 @@ jobs:
               raw_diff = resp.read().decode("utf-8", errors="replace")
 
           SKIP_SUFFIXES = (".lock", ".onnx", ".jar", ".png", ".svg", ".ico", ".jpg", ".jpeg", ".woff2")
+          SKIP_BASENAMES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml"}
 
           def should_skip_file(file_path):
               lower = file_path.lower()
+              if Path(lower).name in SKIP_BASENAMES:
+                  return True
               if any(lower.endswith(sfx) for sfx in SKIP_SUFFIXES):
                   return True
               if ("/models/" in lower or lower.startswith("models/")) and lower.endswith(".json"):
@@ -150,6 +153,30 @@ jobs:
                   skipped_files.append(file_path)
                   continue
               kept_chunks.append(chunk)
+
+          if not kept_chunks:
+              omitted = ", ".join(skipped_files) if skipped_files else "none"
+              report = "\n".join(
+                  [
+                      "<!-- ai-code-review -->",
+                      f"<!-- ai-code-review:fail:{head_sha} -->",
+                      f"### AI Code Review (`{head_sha[:7]}` · `{provider}/{model}`)",
+                      "",
+                      "No reviewable source diff remained after filtering binary/lockfile/generated artifacts "
+                      f"(omitted: `{omitted}`). Failing closed so human review is required.",
+                      "",
+                      "VERDICT: FAIL",
+                  ]
+              )
+              Path("ai-review-report.md").write_text(report, encoding="utf-8")
+              Path("ai-review-pr.txt").write_text(pr_number, encoding="utf-8")
+              step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+              if step_summary:
+                  with open(step_summary, "a", encoding="utf-8") as handle:
+                      handle.write(report + "\n")
+              write_output("should_comment", "true")
+              write_output("passed", "false")
+              sys.exit(0)
 
           diff_text = "".join(kept_chunks)
           if skipped_files:

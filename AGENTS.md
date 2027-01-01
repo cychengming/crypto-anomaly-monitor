@@ -13,7 +13,7 @@
 ## ML / ONNX Guardrails
 - **Python Environment:** Use `uv` (`uv run --project ml ...`) with Python >= 3.10 and `ml/pyproject.toml`; keep `ml/.venv/` git-ignored.
 - **Cross-Runtime Compatibility:** Pin exported `.onnx` models to `ir_version <= 9` and `ai.onnx.ml` opset `3`, pair every `.onnx` binary with its `.json` metadata file, validate exact 7-feature ordering and `[-1, 7]` input shape at Flink startup, and keep Python-vs-Java ONNX Runtime golden-vector parity within `1e-5`.
-- **CLI Path Sanitization (`pythonsecurity:S8707`):** Strictly validate CLI path/version arguments (regex allowlist + resolved-path prefix checks confined to the intended base directory) before writing files or invoking ONNX Runtime.
+- **Python Trainer CLI Path Sanitization (`ml/*.py`, `pythonsecurity:S8707`):** Strictly validate CLI path/version arguments in Python training/export scripts (regex allowlist + resolved-path prefix checks confined to the intended base directory) before writing files or invoking ONNX Runtime.
 
 ## Kubernetes & GKE Guardrails
 - **Container & KRaft Safety:** Keep `enableServiceLinks: false` on app/Flink/Kafka pod specs to avoid Kubernetes `<SVC>_PORT` environment variable collisions. Keep `podManagementPolicy: Parallel` and `publishNotReadyAddresses: true` on multi-broker KRaft Kafka `StatefulSet`s.

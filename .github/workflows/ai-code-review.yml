@@ -209,6 +209,7 @@ jobs:
               "6. Violations of repository invariants supplied in AGENTS.md.\n\n"
               "Guidelines:\n"
               "- Evaluate AGENTS.md rules strictly by actual runtime semantics rather than keyword matching.\n"
+              "- Distinguish untrusted inputs (HTTP requests, Kafka/WebSocket payloads, external API responses) from trusted operator startup config (CLI flags, env vars, container/K8s manifests); do NOT raise BLOCKER/HIGH security findings on trusted startup config.\n"
               "- Do NOT flag local helper types that never cross the guarded boundary, or non-Serializable helpers properly held in transient operator fields and managed in open()/close().\n"
               "- Do NOT flag API model IDs or GitHub Action versions simply because they appear newer than your training cutoff.\n"
               "- Do NOT raise BLOCKER/HIGH findings on speculative 'what-if someone changes this later' scenarios, or minor formatting/naming/style nits.\n"

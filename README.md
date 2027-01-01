@@ -206,3 +206,10 @@ mvn -pl collector exec:java "-Dexec.args=--mode=check --symbol=BTCUSDT --max-mes
 ```
 
 If an HTTP proxy is required in your network environment, pass `--proxy=http://127.0.0.1:7890` or set `BINANCE_PROXY_URI`.
+
+## PR Merge Bot & Quality Gates
+
+Changes target `main` via Pull Requests following [AGENTS.md](AGENTS.md) and the 11-gate policy in [docs/pr-merge-bot-policy.md](docs/pr-merge-bot-policy.md):
+
+- **Automated Checks:** `CI / build-and-test`, `SonarCloud Code Analysis`, `PR Test Integrity Audit`, and `AI Code Review` run on every PR.
+- **Risk-Tiered Approval:** Standard PRs within diff-size limits are automatically approved and squash-merged by the GitHub App once all gates pass; high-risk paths (`.github/workflows/**`, `infra/k8s/**`, `infra/mysql/**`, `Dockerfile*`, `pom.xml`, `AGENTS.md`, `models/**`, risk-core Java files) require explicit human review.

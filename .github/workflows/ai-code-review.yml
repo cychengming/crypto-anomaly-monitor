@@ -185,7 +185,7 @@ jobs:
               "- Speculative 'what-if someone later moves this into state' warnings without an actual runtime bug in the diff.\n"
               "- Minor formatting, naming, or style nits.\n\n"
               "Cite exact file paths and lines from the diff only.\n"
-              "End your response with an exact unformatted final line: either VERDICT: PASS (zero BLOCKER/HIGH issues) or VERDICT: FAIL."
+              "End your response with an exact final line containing ONLY `VERDICT: PASS` (when there are zero BLOCKER/HIGH issues) or `VERDICT: FAIL` (do not append extra words on that final line)."
           )
 
           user_prompt = (
@@ -215,7 +215,7 @@ jobs:
               method="POST",
           )
           try:
-              with urllib.request.urlopen(ai_req, timeout=180) as resp:
+              with urllib.request.urlopen(ai_req, timeout=240) as resp:
                   ai_resp = json.loads(resp.read().decode("utf-8"))
           except urllib.error.HTTPError as exc:
               err_body = exc.read().decode("utf-8", errors="replace")
@@ -225,7 +225,7 @@ jobs:
           review_text = ai_resp["choices"][0]["message"]["content"].strip()
           lines = [ln.strip() for ln in review_text.splitlines() if ln.strip()]
           normalized_last = re.sub(r"[`*_'\"]+", "", lines[-1]).strip().upper() if lines else ""
-          passed = normalized_last == "VERDICT: PASS"
+          passed = re.fullmatch(r"VERDICT:\s*PASS(?:\s*\(.*\))?", normalized_last) is not None
 
           marker = "<!-- ai-code-review -->"
           pass_marker = f"<!-- ai-code-review:pass:{head_sha} -->" if passed else f"<!-- ai-code-review:fail:{head_sha} -->"

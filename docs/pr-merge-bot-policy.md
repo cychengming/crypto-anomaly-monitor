@@ -56,7 +56,8 @@ The bot inspects all files changed in `main...HEAD`. If **any** file matches a H
 2. **Add Repository Secrets** (Settings → Secrets and variables → Actions):
    - `PR_MERGE_BOT_APP_ID` — Numeric App ID.
    - `PR_MERGE_BOT_PRIVATE_KEY` — Downloaded `.pem` private key.
-   - `DEEPSEEK_API_KEY` — API key for `.github/workflows/ai-code-review.yml`. *(Optional variable: `AI_REVIEW_MODEL`, defaults to `deepseek-chat`.)*
+   - `DEEPSEEK_API_KEY` — API key for `.github/workflows/ai-code-review.yml` (defaults to `deepseek-v4-pro` with `reasoning_effort: high`).
+   - *(Optional Gemini switch)* Set repository variable `AI_REVIEW_PROVIDER=gemini`, add secret `GEMINI_API_KEY`, and optionally set `AI_REVIEW_MODEL=gemini-2.5-pro`.
 3. **Configure Branch Protection on `main`**:
    - Require a pull request before merging (`Required approvals: 1`, `Dismiss stale pull request approvals when new commits are pushed`).
    - Require status checks to pass before merging (`Require branches to be up to date before merging`):

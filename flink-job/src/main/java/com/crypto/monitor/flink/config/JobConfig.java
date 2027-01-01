@@ -55,7 +55,11 @@ public record JobConfig(
         long redisFlushMs,
         String webhookUrl,
         int webhookRateLimitPerMinute,
-        long webhookTimeoutMs) implements Serializable {
+        long webhookTimeoutMs,
+        boolean onnxEnabled,
+        String onnxModelPath,
+        Double onnxWarnThreshold,
+        Double onnxCriticalThreshold) implements Serializable {
 
     public static JobConfig fromArgsAndEnv(String[] args) {
         String kafkaBootstrap = envOrDefault("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092");
@@ -113,6 +117,16 @@ public record JobConfig(
         int webhookRateLimitPerMinute = Integer.parseInt(
                 envOrDefault("ALERT_WEBHOOK_RATE_LIMIT_PER_MINUTE", "20"));
         long webhookTimeoutMs = Long.parseLong(envOrDefault("ALERT_WEBHOOK_TIMEOUT_MS", "3000"));
+        boolean onnxEnabled = Boolean.parseBoolean(envOrDefault("ONNX_ENABLED", "true"));
+        String onnxModelPath = envOrDefault("ONNX_MODEL_PATH", "");
+        String onnxWarnEnv = System.getenv("ONNX_WARN_THRESHOLD");
+        Double onnxWarnThreshold = (onnxWarnEnv == null || onnxWarnEnv.isBlank())
+                ? null
+                : Double.valueOf(onnxWarnEnv.trim());
+        String onnxCritEnv = System.getenv("ONNX_CRITICAL_THRESHOLD");
+        Double onnxCriticalThreshold = (onnxCritEnv == null || onnxCritEnv.isBlank())
+                ? null
+                : Double.valueOf(onnxCritEnv.trim());
 
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
@@ -301,6 +315,22 @@ public record JobConfig(
                 webhookTimeoutMs = Long.parseLong(arg.substring("--webhook-timeout-ms=".length()));
             } else if ("--webhook-timeout-ms".equals(arg) && i + 1 < args.length) {
                 webhookTimeoutMs = Long.parseLong(args[++i]);
+            } else if (arg.startsWith("--onnx-enabled=")) {
+                onnxEnabled = Boolean.parseBoolean(arg.substring("--onnx-enabled=".length()));
+            } else if ("--onnx-enabled".equals(arg) && i + 1 < args.length) {
+                onnxEnabled = Boolean.parseBoolean(args[++i]);
+            } else if (arg.startsWith("--onnx-model-path=")) {
+                onnxModelPath = arg.substring("--onnx-model-path=".length());
+            } else if ("--onnx-model-path".equals(arg) && i + 1 < args.length) {
+                onnxModelPath = args[++i];
+            } else if (arg.startsWith("--onnx-warn-threshold=")) {
+                onnxWarnThreshold = Double.valueOf(arg.substring("--onnx-warn-threshold=".length()));
+            } else if ("--onnx-warn-threshold".equals(arg) && i + 1 < args.length) {
+                onnxWarnThreshold = Double.valueOf(args[++i]);
+            } else if (arg.startsWith("--onnx-critical-threshold=")) {
+                onnxCriticalThreshold = Double.valueOf(arg.substring("--onnx-critical-threshold=".length()));
+            } else if ("--onnx-critical-threshold".equals(arg) && i + 1 < args.length) {
+                onnxCriticalThreshold = Double.valueOf(args[++i]);
             } else {
                 throw new IllegalArgumentException("Unknown or incomplete argument: " + arg);
             }
@@ -362,7 +392,11 @@ public record JobConfig(
                 redisFlushMs,
                 webhookUrl,
                 webhookRateLimitPerMinute,
-                webhookTimeoutMs);
+                webhookTimeoutMs,
+                onnxEnabled,
+                onnxModelPath,
+                onnxWarnThreshold,
+                onnxCriticalThreshold);
     }
 
     private static String envOrDefault(String key, String defaultValue) {

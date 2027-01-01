@@ -3,6 +3,7 @@ package com.crypto.monitor.flink.serialization;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.crypto.monitor.common.model.AggTradeEvent;
+import com.crypto.monitor.common.model.MlAnomalyScoreEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.RuleDefinition;
 import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
@@ -145,7 +146,31 @@ class AggTradeEventSerializationTest {
                 new BigDecimal("2.10000000"),
                 new BigDecimal("96550.00000000"),
                 151L);
+        populatedSnapshot.setWindowStart(1735100000000L);
+        populatedSnapshot.setContainsBackfilled(true);
+        populatedSnapshot.setHighLowSpread(new BigDecimal("0.00176166"));
+        populatedSnapshot.setTradeCountBaselineMean(new BigDecimal("120.00000000"));
+        populatedSnapshot.setMlAnomalyScore(new BigDecimal("0.012345"));
+        populatedSnapshot.setMlModelVersion("v1");
         assertPojoRoundTrip(SymbolFeatureSnapshot.class, populatedSnapshot);
+
+        MlAnomalyScoreEvent mlScore = new MlAnomalyScoreEvent(
+                "BTCUSDT",
+                1735100060000L,
+                1735100000000L,
+                1735100060000L,
+                "market-anomaly-iforest",
+                "v1",
+                new BigDecimal("0.142500"),
+                new BigDecimal("-0.142500"),
+                true,
+                "CRITICAL",
+                215L,
+                new BigDecimal("-0.04800000"),
+                new BigDecimal("0.05800000"),
+                new BigDecimal("14.5000"),
+                new BigDecimal("10.0000"));
+        assertPojoRoundTrip(MlAnomalyScoreEvent.class, mlScore);
 
         SymbolFeatureSnapshot nullableSnapshot = new SymbolFeatureSnapshot(
                 "ETHUSDT",

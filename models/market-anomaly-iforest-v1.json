@@ -1,0 +1,99 @@
+{
+  "modelName": "market-anomaly-iforest",
+  "modelVersion": "v1",
+  "algorithm": "IsolationForest",
+  "inputName": "features",
+  "scoreOutputName": "scores",
+  "scoreDirection": "NEGATE_RAW",
+  "featureNames": [
+    "priceChange1m",
+    "priceChange5m",
+    "priceChange15m",
+    "highLowSpread",
+    "vwapDeviation",
+    "log1pVolumeRatio",
+    "log1pTradeCountRatio"
+  ],
+  "warnThreshold": 9.536742833372164e-09,
+  "criticalThreshold": 0.0842157262563704,
+  "trainedAt": "2026-12-27T13:35:52.012996+00:00",
+  "trainingSource": "binance",
+  "trainingSampleCount": 21575,
+  "goldenVectors": [
+    {
+      "name": "normal_calm",
+      "features": [
+        0.0002,
+        0.0005,
+        0.001,
+        0.0008,
+        0.0001,
+        0.65,
+        0.68
+      ],
+      "expectedRawScore": 0.30313199758529663,
+      "expectedAnomalyScore": -0.30313199758529663,
+      "expectedSeverity": "NORMAL"
+    },
+    {
+      "name": "normal_active",
+      "features": [
+        -0.0009,
+        -0.0015,
+        0.002,
+        0.0018,
+        -0.0004,
+        0.85,
+        0.82
+      ],
+      "expectedRawScore": 0.220454603433609,
+      "expectedAnomalyScore": -0.220454603433609,
+      "expectedSeverity": "NORMAL"
+    },
+    {
+      "name": "anomaly_flash_crash",
+      "features": [
+        -0.048,
+        -0.062,
+        -0.075,
+        0.058,
+        -0.025,
+        2.75,
+        2.4
+      ],
+      "expectedRawScore": -0.12456351518630981,
+      "expectedAnomalyScore": 0.12456351518630981,
+      "expectedSeverity": "CRITICAL"
+    },
+    {
+      "name": "anomaly_wash_trade_volume",
+      "features": [
+        0.0002,
+        0.0003,
+        0.0004,
+        0.018,
+        -0.0095,
+        5.8,
+        0.05
+      ],
+      "expectedRawScore": -0.04353606700897217,
+      "expectedAnomalyScore": 0.04353606700897217,
+      "expectedSeverity": "WARN"
+    },
+    {
+      "name": "anomaly_vwap_dislocation",
+      "features": [
+        0.028,
+        0.031,
+        0.035,
+        0.042,
+        0.021,
+        2.3,
+        2.15
+      ],
+      "expectedRawScore": -0.11817800998687744,
+      "expectedAnomalyScore": 0.11817800998687744,
+      "expectedSeverity": "CRITICAL"
+    }
+  ]
+}

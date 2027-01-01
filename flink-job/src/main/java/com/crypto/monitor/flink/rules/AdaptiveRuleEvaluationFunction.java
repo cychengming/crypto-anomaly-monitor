@@ -170,9 +170,11 @@ public class AdaptiveRuleEvaluationFunction
         priorMinutes.sort(Comparator.comparingLong(MinuteSummary::getWindowEnd));
 
         BigDecimal volumeBaselineMean = computeVolumeBaselineMean(priorMinutes);
+        BigDecimal tradeCountBaselineMean = computeTradeCountBaselineMean(priorMinutes);
         BigDecimal returnZScore = computeReturnZScore(metric, priorMinutes);
         BigDecimal priceChange5m = computeMultiMinuteChange(metric, 5);
         BigDecimal priceChange15m = computeMultiMinuteChange(metric, 15);
+        BigDecimal highLowSpread = computeHighLowSpread(metric);
 
         SymbolFeatureSnapshot snapshot = new SymbolFeatureSnapshot(
                 metric.getSymbol(),
@@ -185,6 +187,10 @@ public class AdaptiveRuleEvaluationFunction
                 volumeBaselineMean,
                 metric.getVwap(),
                 metric.getTradeCount());
+        snapshot.setWindowStart(metric.getWindowStart());
+        snapshot.setContainsBackfilled(metric.isContainsBackfilled());
+        snapshot.setHighLowSpread(highLowSpread);
+        snapshot.setTradeCountBaselineMean(tradeCountBaselineMean);
         ctx.output(FEATURE_SNAPSHOT_TAG, snapshot);
 
         ReadOnlyBroadcastState<String, RuleDefinition> broadcastState =
@@ -255,6 +261,36 @@ public class AdaptiveRuleEvaluationFunction
             return null;
         }
         return sum.divide(BigDecimal.valueOf(count), FEATURE_SCALE, RoundingMode.HALF_UP);
+    }
+
+    private BigDecimal computeTradeCountBaselineMean(List<MinuteSummary> priorMinutes) {
+        if (priorMinutes.size() < baselineWarmupMinutes) {
+            return null;
+        }
+        long sum = 0L;
+        int count = 0;
+        for (MinuteSummary summary : priorMinutes) {
+            if (summary.getTradeCount() > 0L) {
+                sum += summary.getTradeCount();
+                count++;
+            }
+        }
+        if (count < baselineWarmupMinutes) {
+            return null;
+        }
+        return BigDecimal.valueOf(sum).divide(BigDecimal.valueOf(count), FEATURE_SCALE, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal computeHighLowSpread(WindowMetric metric) {
+        if (metric.getFirstPrice() == null
+                || metric.getFirstPrice().signum() <= 0
+                || metric.getHigh() == null
+                || metric.getLow() == null) {
+            return null;
+        }
+        return metric.getHigh()
+                .subtract(metric.getLow())
+                .divide(metric.getFirstPrice(), FEATURE_SCALE, RoundingMode.HALF_UP);
     }
 
     private BigDecimal computeReturnZScore(WindowMetric metric, List<MinuteSummary> priorMinutes) throws Exception {

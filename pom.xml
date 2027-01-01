@@ -34,6 +34,7 @@
         <jedis.version>5.2.0</jedis.version>
         <testcontainers.version>1.21.4</testcontainers.version>
         <jackson.version>2.18.2</jackson.version>
+        <onnxruntime.version>1.20.0</onnxruntime.version>
         <slf4j.version>2.0.16</slf4j.version>
         <logback.version>1.5.16</logback.version>
         <log4j.version>2.25.3</log4j.version>
@@ -110,6 +111,11 @@
                 <groupId>com.fasterxml.jackson.core</groupId>
                 <artifactId>jackson-databind</artifactId>
                 <version>${jackson.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.microsoft.onnxruntime</groupId>
+                <artifactId>onnxruntime</artifactId>
+                <version>${onnxruntime.version}</version>
             </dependency>
 
             <dependency>

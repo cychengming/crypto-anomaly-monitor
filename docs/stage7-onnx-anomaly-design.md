@@ -1,7 +1,7 @@
 # Stage 7 Design: Real-Time Multivariate Market Anomaly Scoring (ONNX)
 
 > [!NOTE]
-> **Status**: Design finalized — ready for implementation after Stage 6 review.
+> **Status**: Implemented on branch `feat/stage7-onnx`.
 
 ---
 
@@ -73,7 +73,9 @@ Every `.onnx` file is paired with a sibling `.json` metadata file (`models/marke
   "modelName": "market-anomaly-iforest",
   "modelVersion": "v1",
   "algorithm": "IsolationForest",
-  "inputName": "float_input",
+  "inputName": "features",
+  "scoreOutputName": "scores",
+  "scoreDirection": "NEGATE_RAW",
   "featureNames": [
     "priceChange1m",
     "priceChange5m",
@@ -83,21 +85,18 @@ Every `.onnx` file is paired with a sibling `.json` metadata file (`models/marke
     "log1pVolumeRatio",
     "log1pTradeCountRatio"
   ],
-  "scoreDirection": "LOWER_IS_MORE_ANOMALOUS",
   "warnThreshold": 0.05,
-  "criticalThreshold": -0.05,
-  "trainedAt": "2026-12-26T00:00:00Z",
-  "trainingSummary": {
-    "source": "binance_klines",
-    "symbols": ["BTCUSDT", "ETHUSDT", "SOLUSDT"],
-    "sampleCount": 12000,
-    "contamination": 0.01
-  }
+  "criticalThreshold": 0.12,
+  "trainedAt": "2026-12-27T00:00:00Z",
+  "trainingSource": "binance",
+  "trainingSampleCount": 12000,
+  "goldenVectors": []
 }
 ```
 
 - **Strict validation**: On startup, Java verifies `featureNames` equals the expected 7 features in exact order and matches the ONNX tensor input shape `[-1, 7]`.
-- **Score normalization**: Isolation Forest `decision_function` / `scores` outputs are mapped cleanly into a monotonic anomaly severity metric (`WARN` / `CRITICAL` thresholds declared in metadata).
+- **Score normalization**: `skl2onnx` emits `decision_function(X)` where negative values indicate anomalies; `scoreDirection = "NEGATE_RAW"` computes `anomalyScore = -rawScore` so higher values consistently indicate stronger anomalies (`>= warnThreshold` -> `WARN`, `>= criticalThreshold` -> `CRITICAL`).
+- **Warmup fallback for multi-horizon returns**: Once `baselineWarmupMinutes` (`5`) minutes of baselines exist, `priceChange5m` falls back to `priceChange1m` until 5m boundary exists and `priceChange15m` falls back to `priceChange5m` until 15m boundary exists—matching offline Python feature construction identically.
 
 ---
 

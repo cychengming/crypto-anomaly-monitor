@@ -42,20 +42,38 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-          AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL || 'deepseek-chat' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AI_REVIEW_PROVIDER: ${{ vars.AI_REVIEW_PROVIDER || 'deepseek' }}
+          AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL }}
           REPO: ${{ github.repository }}
           PR_NUMBER_INPUT: ${{ github.event.inputs.pr_number }}
           PR_NUMBER_EVENT: ${{ github.event.pull_request.number }}
         run: |
           import json
           import os
-          import subprocess
+          import re
           import sys
           import urllib.error
           import urllib.request
           from pathlib import Path
 
-          api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+          provider = (os.environ.get("AI_REVIEW_PROVIDER") or "deepseek").strip().lower()
+          model_override = (os.environ.get("AI_REVIEW_MODEL") or "").strip()
+
+          if provider == "gemini":
+              api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+              endpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+              model = model_override or "gemini-2.5-pro"
+              missing_secret = "GEMINI_API_KEY"
+          elif provider == "deepseek":
+              api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+              endpoint = "https://api.deepseek.com/chat/completions"
+              model = model_override or "deepseek-v4-pro"
+              missing_secret = "DEEPSEEK_API_KEY"
+          else:
+              print(f"::error::Unsupported AI_REVIEW_PROVIDER: {provider!r} (expected 'deepseek' or 'gemini').")
+              sys.exit(1)
+
           pr_number = (os.environ.get("PR_NUMBER_EVENT") or os.environ.get("PR_NUMBER_INPUT") or "").strip()
           if not pr_number or not pr_number.isdigit():
               print("::error::Missing or invalid PR number.")
@@ -70,8 +88,8 @@ jobs:
           if not api_key:
               summary = (
                   "### AI Code Review\n\n"
-                  "Skipped AI diff review because repository secret `DEEPSEEK_API_KEY` is not configured.\n"
-                  "PR Auto-Merge Bot remains **fail-closed** until `DEEPSEEK_API_KEY` is configured and a `VERDICT: PASS` review is posted for the head SHA."
+                  f"Skipped AI diff review because repository secret `{missing_secret}` is not configured for provider `{provider}`.\n"
+                  f"PR Auto-Merge Bot remains **fail-closed** until `{missing_secret}` is configured and a `VERDICT: PASS` review is posted for the head SHA."
               )
               print(summary)
               step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -107,7 +125,40 @@ jobs:
               },
           )
           with urllib.request.urlopen(diff_req, timeout=30) as resp:
-              diff_text = resp.read().decode("utf-8", errors="replace")
+              raw_diff = resp.read().decode("utf-8", errors="replace")
+
+          SKIP_SUFFIXES = (".lock", ".onnx", ".jar", ".png", ".svg", ".ico", ".jpg", ".jpeg", ".woff2")
+
+          def should_skip_file(file_path):
+              lower = file_path.lower()
+              if any(lower.endswith(sfx) for sfx in SKIP_SUFFIXES):
+                  return True
+              if ("/models/" in lower or lower.startswith("models/")) and lower.endswith(".json"):
+                  return True
+              return False
+
+          kept_chunks = []
+          skipped_files = []
+          chunks = re.split(r"(?m)(?=^diff --git )", raw_diff)
+          for chunk in chunks:
+              if not chunk.strip():
+                  continue
+              first_line = chunk.splitlines()[0]
+              match = re.match(r"^diff --git a/.+? b/(.+)$", first_line)
+              file_path = match.group(1) if match else ""
+              if file_path and should_skip_file(file_path):
+                  skipped_files.append(file_path)
+                  continue
+              kept_chunks.append(chunk)
+
+          diff_text = "".join(kept_chunks)
+          if skipped_files:
+              diff_text = (
+                  "[Omitted lockfiles/binaries/generated artifacts so full code diff fits context: "
+                  + ", ".join(skipped_files)
+                  + "]\n\n"
+                  + diff_text
+              )
 
           max_diff_chars = 55000
           truncated_note = ""
@@ -122,14 +173,19 @@ jobs:
 
           system_prompt = (
               "You are an independent principal code reviewer for crypto-anomaly-monitor.\n"
-              "Review ONLY the provided PR diff for real BLOCKER, HIGH, or MEDIUM defects:\n"
-              "1. Flink strict POJO / pipeline.generic-types=false violations (Java records or Kryo types in state/streams).\n"
-              "2. Non-transient native/client resources in Flink operators or closing OrtEnvironment.getEnvironment().\n"
-              "3. Weakened Active-Active dedup, Redis Lua OMS atomicity, or silent swallowing on critical Kafka acks=all publishes.\n"
-              "4. Security flaws: SQL/command injection, path traversal (S8707), secret exposure, unescaped shell interpolation.\n"
-              "5. Kubernetes hazards: missing enableServiceLinks:false on app/Flink/Kafka specs or broken PDB/KRaft quorum settings.\n"
-              "Ignore minor style nits. Cite exact file paths and lines from the diff only.\n"
-              "End your response with an exact final line: either `VERDICT: PASS` (zero BLOCKER/HIGH issues) or `VERDICT: FAIL`."
+              "Review ONLY the provided PR diff for concrete, proven BLOCKER, HIGH, or MEDIUM defects:\n"
+              "1. Flink strict POJO / pipeline.generic-types=false violations: Java records or non-POJO types emitted to a DataStream, Collector, OutputTag, or stored in Flink ValueState/MapState/ListState/accumulator.\n"
+              "2. Non-transient native/client resources (OrtSession, Jedis, JDBC Connection, ObjectMapper) stored in Serializable Flink operator classes, OR closing OrtEnvironment.getEnvironment() singleton inside close().\n"
+              "3. Weakened Active-Active aggTradeId deduplication, non-atomic Redis Lua OMS operations, or silently swallowed failures on critical Kafka acks=all publishes.\n"
+              "4. Security flaws: SQL/command injection, path traversal (S8707), secret exposure, unescaped shell interpolation in workflows.\n"
+              "5. Kubernetes hazards: missing enableServiceLinks:false on app/Flink/Kafka specs or broken PDB/KRaft quorum settings.\n\n"
+              "Do NOT Flag (these are intentional and compliant):\n"
+              "- Local helper Java records (e.g. ScoreResult, JobConfig, PipelineOutputs) that never cross Flink streams/OutputTags and are never stored in Flink state.\n"
+              "- Instance fields inside a non-Serializable helper class (e.g. OnnxIsolationForestScorer) when the enclosing Flink operator holds that helper in a `transient` field created in `open()` and closed in `close()`.\n"
+              "- Speculative 'what-if someone later moves this into state' warnings without an actual runtime bug in the diff.\n"
+              "- Minor formatting, naming, or style nits.\n\n"
+              "Cite exact file paths and lines from the diff only.\n"
+              "End your response with an exact unformatted final line: either VERDICT: PASS (zero BLOCKER/HIGH issues) or VERDICT: FAIL."
           )
 
           user_prompt = (
@@ -140,8 +196,8 @@ jobs:
 
           payload = json.dumps(
               {
-                  "model": os.environ["AI_REVIEW_MODEL"],
-                  "temperature": 0.1,
+                  "model": model,
+                  "reasoning_effort": "high",
                   "messages": [
                       {"role": "system", "content": system_prompt},
                       {"role": "user", "content": user_prompt},
@@ -150,7 +206,7 @@ jobs:
           ).encode("utf-8")
 
           ai_req = urllib.request.Request(
-              "https://api.deepseek.com/chat/completions",
+              endpoint,
               data=payload,
               headers={
                   "Authorization": f"Bearer {api_key}",
@@ -159,25 +215,25 @@ jobs:
               method="POST",
           )
           try:
-              with urllib.request.urlopen(ai_req, timeout=90) as resp:
+              with urllib.request.urlopen(ai_req, timeout=180) as resp:
                   ai_resp = json.loads(resp.read().decode("utf-8"))
           except urllib.error.HTTPError as exc:
               err_body = exc.read().decode("utf-8", errors="replace")
-              print(f"::error::DeepSeek API HTTP {exc.code}: {err_body}")
+              print(f"::error::{provider} API HTTP {exc.code} (model={model}): {err_body}")
               sys.exit(1)
 
           review_text = ai_resp["choices"][0]["message"]["content"].strip()
           lines = [ln.strip() for ln in review_text.splitlines() if ln.strip()]
-          last_line = lines[-1].upper() if lines else ""
-          passed = last_line == "VERDICT: PASS"
+          normalized_last = re.sub(r"[`*_'\"]+", "", lines[-1]).strip().upper() if lines else ""
+          passed = normalized_last == "VERDICT: PASS"
 
-          marker = f"<!-- ai-code-review -->"
+          marker = "<!-- ai-code-review -->"
           pass_marker = f"<!-- ai-code-review:pass:{head_sha} -->" if passed else f"<!-- ai-code-review:fail:{head_sha} -->"
           report = "\n".join(
               [
                   marker,
                   pass_marker,
-                  f"### AI Code Review (`{head_sha[:7]}`)",
+                  f"### AI Code Review (`{head_sha[:7]}` · `{provider}/{model}`)",
                   "",
                   review_text,
               ]

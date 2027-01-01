@@ -37,7 +37,7 @@ permissions:
   statuses: read
 
 concurrency:
-  group: pr-auto-merge-${{ github.event.pull_request.number || github.event.inputs.pr_number || github.event.workflow_run.id || github.run_id }}
+  group: pr-auto-merge-${{ github.event.pull_request.number || github.event.inputs.pr_number || github.event.workflow_run.head_branch || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -310,6 +310,24 @@ jobs:
             const hasAiPass = comments.some((c) => c.body && c.body.includes(aiPassMarker));
             const hasAiFail = comments.some((c) => c.body && c.body.includes(aiFailMarker));
 
+            const aiCheckRuns = checkRuns.filter((cr) => cr.name === 'AI Code Review');
+            const latestAiCheck = aiCheckRuns.sort((a, b) => (a.id > b.id ? -1 : 1))[0];
+            let aiStatus;
+            let aiDetail;
+            if (hasAiPass) {
+              aiStatus = 'PASS';
+              aiDetail = `VERDICT: PASS for ${pr.head.sha.slice(0, 7)}`;
+            } else if (hasAiFail) {
+              aiStatus = 'BLOCKED';
+              aiDetail = `VERDICT: FAIL for ${pr.head.sha.slice(0, 7)}`;
+            } else if (!latestAiCheck || latestAiCheck.status !== 'completed') {
+              aiStatus = 'PENDING';
+              aiDetail = latestAiCheck ? `status=${latestAiCheck.status}` : 'Waiting on AI Code Review';
+            } else {
+              aiStatus = 'BLOCKED';
+              aiDetail = `Missing AI Code Review pass marker (conclusion=${latestAiCheck.conclusion})`;
+            }
+
             const gates = [
               {
                 name: '1. Target & Same-Repo',
@@ -378,12 +396,8 @@ jobs:
               },
               {
                 name: '10. AI Code Review Gate',
-                status: hasAiPass ? 'PASS' : 'BLOCKED',
-                detail: hasAiPass
-                  ? `VERDICT: PASS for ${pr.head.sha.slice(0, 7)}`
-                  : hasAiFail
-                    ? `VERDICT: FAIL for ${pr.head.sha.slice(0, 7)}`
-                    : 'Missing AI Code Review pass marker (configure DEEPSEEK_API_KEY)',
+                status: aiStatus,
+                detail: aiDetail,
               },
               {
                 name: '11. GitHub App Bot Auth',

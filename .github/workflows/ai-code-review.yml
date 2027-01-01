@@ -183,6 +183,7 @@ jobs:
               "Guidelines:\n"
               "- Evaluate AGENTS.md rules strictly by actual runtime semantics rather than keyword matching.\n"
               "- Do NOT flag local helper types that never cross the guarded boundary, or non-Serializable helpers properly held in transient operator fields and managed in open()/close().\n"
+              "- Do NOT flag API model IDs or GitHub Action versions simply because they appear newer than your training cutoff.\n"
               "- Do NOT raise BLOCKER/HIGH findings on speculative 'what-if someone changes this later' scenarios, or minor formatting/naming/style nits.\n"
               "- Cite exact file paths and lines visible in the diff only.\n"
               "- End your response with an exact final line containing ONLY `VERDICT: PASS` (when there are zero BLOCKER/HIGH issues) or `VERDICT: FAIL` (do not append extra words on that final line)."

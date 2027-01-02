@@ -119,6 +119,7 @@ spec:
     - metadata:
         name: kafka-data
       spec:
+        storageClassName: standard
         accessModes: ["ReadWriteOnce"]
         resources:
           requests:

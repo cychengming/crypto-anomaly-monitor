@@ -119,6 +119,8 @@ spec:
     - metadata:
         name: kafka-data
       spec:
+        # Single-zone asia-southeast1-a cluster: use pd-standard (`standard`) when `standard-rwo` hits ZONE_RESOURCE_POOL_EXHAUSTED.
+        # volumeClaimTemplates is immutable on an existing StatefulSet; delete statefulset/kafka + PVCs before changing this.
         storageClassName: standard
         accessModes: ["ReadWriteOnce"]
         resources:

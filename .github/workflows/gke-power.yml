@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "stop = scale to 0 nodes ($0 compute); start = scale nodes back up"
+        description: "stop = scale all node pools to 0 ($0 compute); start = scale target node pool up"
         type: choice
         required: true
         default: "stop"
@@ -16,6 +16,11 @@ on:
         type: string
         required: false
         default: "2"
+      node_pool:
+        description: "Target node pool when action is start (leave empty to auto-select if cluster has 1 pool)"
+        type: string
+        required: false
+        default: ""
       delete_ingress:
         description: "On stop, also delete crypto-monitor-ingress to stop GCE ALB forwarding-rule charges"
         type: boolean
@@ -25,6 +30,10 @@ on:
 permissions:
   contents: read
   id-token: write
+
+concurrency:
+  group: gke-power
+  cancel-in-progress: false
 
 env:
   GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
@@ -54,27 +63,98 @@ jobs:
 
       - name: Remove PDBs (and optional Ingress) before scale-to-0 drain
         if: ${{ inputs.action == 'stop' }}
+        env:
+          DELETE_INGRESS: ${{ inputs.delete_ingress }}
         run: |
           if kubectl get namespace crypto-monitor >/dev/null 2>&1; then
             kubectl -n crypto-monitor delete pdb --all --ignore-not-found
-            if [ "${{ inputs.delete_ingress }}" = "true" ]; then
+            if [ "$DELETE_INGRESS" = "true" ]; then
               kubectl -n crypto-monitor delete ingress crypto-monitor-ingress --ignore-not-found
             fi
           fi
 
       - name: Resize GKE node pool
+        env:
+          ACTION: ${{ inputs.action }}
+          NODE_COUNT: ${{ inputs.node_count }}
+          NODE_POOL: ${{ inputs.node_pool }}
         run: |
-          if [ "${{ inputs.action }}" = "stop" ]; then
-            TARGET_NODES="0"
-          else
-            TARGET_NODES="${{ inputs.node_count }}"
-          fi
-          echo "Resizing cluster ${GKE_CLUSTER} (${GCP_ZONE}) to ${TARGET_NODES} node(s)..."
-          gcloud container clusters resize "$GKE_CLUSTER" \
+          POOLS_RAW="$(gcloud container node-pools list \
+            --cluster="$GKE_CLUSTER" \
             --project="$GCP_PROJECT_ID" \
             --zone="$GCP_ZONE" \
-            --num-nodes="$TARGET_NODES" \
-            --quiet
+            --format="value(name)")"
+          POOLS=()
+          while IFS= read -r pool; do
+            if [ -n "$pool" ]; then
+              POOLS+=("$pool")
+            fi
+          done <<< "$POOLS_RAW"
+
+          if [ "${#POOLS[@]}" -eq 0 ]; then
+            echo "::error::No node pools found in cluster ${GKE_CLUSTER} (${GCP_ZONE})."
+            exit 1
+          fi
+
+          if [ "$ACTION" = "stop" ]; then
+            for POOL in "${POOLS[@]}"; do
+              echo "Scaling node pool '${POOL}' in cluster ${GKE_CLUSTER} (${GCP_ZONE}) to 0 node(s)..."
+              gcloud container clusters resize "$GKE_CLUSTER" \
+                --project="$GCP_PROJECT_ID" \
+                --zone="$GCP_ZONE" \
+                --node-pool="$POOL" \
+                --num-nodes=0 \
+                --quiet
+            done
+          elif [ "$ACTION" = "start" ]; then
+            if ! [[ "$NODE_COUNT" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::Invalid node_count '${NODE_COUNT}' (expected a positive integer)."
+              exit 1
+            fi
+
+            if [ -z "$NODE_POOL" ]; then
+              if [ "${#POOLS[@]}" -eq 1 ]; then
+                TARGET_POOL="${POOLS[0]}"
+              else
+                echo "::error::Multiple node pools found (${POOLS[*]}). Specify the 'node_pool' input when action=start."
+                exit 1
+              fi
+            else
+              if ! [[ "$NODE_POOL" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]]; then
+                echo "::error::Invalid node_pool name '${NODE_POOL}'."
+                exit 1
+              fi
+              FOUND="false"
+              for pool in "${POOLS[@]}"; do
+                if [ "$pool" = "$NODE_POOL" ]; then
+                  FOUND="true"
+                  break
+                fi
+              done
+              if [ "$FOUND" != "true" ]; then
+                echo "::error::Node pool '${NODE_POOL}' not found in cluster ${GKE_CLUSTER}. Available pools: ${POOLS[*]}"
+                exit 1
+              fi
+              TARGET_POOL="$NODE_POOL"
+            fi
+
+            echo "Scaling node pool '${TARGET_POOL}' in cluster ${GKE_CLUSTER} (${GCP_ZONE}) to ${NODE_COUNT} node(s)..."
+            gcloud container clusters resize "$GKE_CLUSTER" \
+              --project="$GCP_PROJECT_ID" \
+              --zone="$GCP_ZONE" \
+              --node-pool="$TARGET_POOL" \
+              --num-nodes="$NODE_COUNT" \
+              --quiet
+          else
+            echo "::error::Unsupported action '${ACTION}' (expected 'stop' or 'start')."
+            exit 1
+          fi
+
+          gcloud container node-pools list \
+            --cluster="$GKE_CLUSTER" \
+            --project="$GCP_PROJECT_ID" \
+            --zone="$GCP_ZONE" \
+            --format="table(name,config.machineType,config.spot,initialNodeCount,status)"
           gcloud container clusters describe "$GKE_CLUSTER" \
             --project="$GCP_PROJECT_ID" \
             --zone="$GCP_ZONE" \

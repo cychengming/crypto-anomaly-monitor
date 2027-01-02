@@ -20,7 +20,7 @@ You do **not** need `gcloud` or `helm` installed on your local Windows PC:
 3. Run the workflows from the GitHub **Actions** tab:
    - [ci.yml](../../.github/workflows/ci.yml): automatically runs `mvn -B test` and validates Kubernetes/workflow YAML on every push & PR.
    - [deploy-gke.yml](../../.github/workflows/deploy-gke.yml): builds & pushes all 4 Docker images and deploys `00..12` to GKE (manually via **Run workflow**, or on tags `v*`).
-   - [gke-power.yml](../../.github/workflows/gke-power.yml): 1-click **stop** (scales cluster to `0` nodes = `$0` compute) and **start** (`2` nodes).
+   - [gke-power.yml](../../.github/workflows/gke-power.yml): 1-click **stop** (cleans up PDBs + optional Ingress and scales all node pools to `0` = `$0` compute) and **start** (`node_count`, targeting an optional `node_pool` or auto-selecting when 1 pool exists).
 
 ---
 

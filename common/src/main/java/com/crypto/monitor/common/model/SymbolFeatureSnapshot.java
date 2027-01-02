@@ -25,6 +25,9 @@ public class SymbolFeatureSnapshot {
     private BigDecimal tradeCountBaselineMean;
     private BigDecimal mlAnomalyScore;
     private String mlModelVersion;
+    private String mlRegime;
+    private String mlRegimeReason;
+    private long mlRegimeUpdatedAt;
 
     public SymbolFeatureSnapshot() {
     }
@@ -70,6 +73,9 @@ public class SymbolFeatureSnapshot {
         copy.setTradeCountBaselineMean(tradeCountBaselineMean);
         copy.setMlAnomalyScore(mlAnomalyScore);
         copy.setMlModelVersion(mlModelVersion);
+        copy.setMlRegime(mlRegime);
+        copy.setMlRegimeReason(mlRegimeReason);
+        copy.setMlRegimeUpdatedAt(mlRegimeUpdatedAt);
         return copy;
     }
 
@@ -215,6 +221,30 @@ public class SymbolFeatureSnapshot {
         this.mlModelVersion = mlModelVersion;
     }
 
+    public String getMlRegime() {
+        return mlRegime;
+    }
+
+    public void setMlRegime(String mlRegime) {
+        this.mlRegime = mlRegime;
+    }
+
+    public String getMlRegimeReason() {
+        return mlRegimeReason;
+    }
+
+    public void setMlRegimeReason(String mlRegimeReason) {
+        this.mlRegimeReason = mlRegimeReason;
+    }
+
+    public long getMlRegimeUpdatedAt() {
+        return mlRegimeUpdatedAt;
+    }
+
+    public void setMlRegimeUpdatedAt(long mlRegimeUpdatedAt) {
+        this.mlRegimeUpdatedAt = mlRegimeUpdatedAt;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -227,6 +257,7 @@ public class SymbolFeatureSnapshot {
                 && tradeCount1m == that.tradeCount1m
                 && windowStart == that.windowStart
                 && containsBackfilled == that.containsBackfilled
+                && mlRegimeUpdatedAt == that.mlRegimeUpdatedAt
                 && Objects.equals(symbol, that.symbol)
                 && Objects.equals(latestPrice, that.latestPrice)
                 && Objects.equals(priceChange1m, that.priceChange1m)
@@ -238,7 +269,9 @@ public class SymbolFeatureSnapshot {
                 && Objects.equals(highLowSpread, that.highLowSpread)
                 && Objects.equals(tradeCountBaselineMean, that.tradeCountBaselineMean)
                 && Objects.equals(mlAnomalyScore, that.mlAnomalyScore)
-                && Objects.equals(mlModelVersion, that.mlModelVersion);
+                && Objects.equals(mlModelVersion, that.mlModelVersion)
+                && Objects.equals(mlRegime, that.mlRegime)
+                && Objects.equals(mlRegimeReason, that.mlRegimeReason);
     }
 
     @Override
@@ -259,7 +292,10 @@ public class SymbolFeatureSnapshot {
                 highLowSpread,
                 tradeCountBaselineMean,
                 mlAnomalyScore,
-                mlModelVersion);
+                mlModelVersion,
+                mlRegime,
+                mlRegimeReason,
+                mlRegimeUpdatedAt);
     }
 
     @Override
@@ -281,6 +317,9 @@ public class SymbolFeatureSnapshot {
                 + ", tradeCountBaselineMean=" + tradeCountBaselineMean
                 + ", mlAnomalyScore=" + mlAnomalyScore
                 + ", mlModelVersion='" + mlModelVersion + '\''
+                + ", mlRegime='" + mlRegime + '\''
+                + ", mlRegimeReason='" + mlRegimeReason + '\''
+                + ", mlRegimeUpdatedAt=" + mlRegimeUpdatedAt
                 + '}';
     }
 }

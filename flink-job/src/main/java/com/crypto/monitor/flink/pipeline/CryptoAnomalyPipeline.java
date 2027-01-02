@@ -5,6 +5,7 @@ import com.crypto.monitor.common.model.MlAnomalyScoreEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.RuleDefinition;
 import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
+import com.crypto.monitor.common.model.SymbolRegimeTransitionEvent;
 import com.crypto.monitor.common.model.ThresholdAlert;
 import com.crypto.monitor.common.model.WindowMetric;
 import com.crypto.monitor.flink.alert.AlertSuppressionProcessFunction;
@@ -55,7 +56,8 @@ public final class CryptoAnomalyPipeline {
             DataStream<AggTradeEvent> lateTrades,
             DataStream<PipelineHealthEvent> lateHealthEvents,
             DataStream<ThresholdAlert> alerts,
-            DataStream<MlAnomalyScoreEvent> mlAnomalyScores) {
+            DataStream<MlAnomalyScoreEvent> mlAnomalyScores,
+            DataStream<SymbolRegimeTransitionEvent> mlRegimeTransitions) {
     }
 
     public static void configureCheckpointing(Configuration flinkConfig, JobConfig jobConfig) {
@@ -149,6 +151,36 @@ public final class CryptoAnomalyPipeline {
             String onnxModelPath,
             Double onnxWarnThreshold,
             Double onnxCriticalThreshold) {
+        return build(
+                trades,
+                ruleChanges,
+                allowedLateness,
+                alertCooldown,
+                baselineWarmupMinutes,
+                baselineHistoryMinutes,
+                fallbackLoader,
+                pinnedRuleVersion,
+                onnxEnabled,
+                onnxModelPath,
+                onnxWarnThreshold,
+                onnxCriticalThreshold,
+                120_000L);
+    }
+
+    public static PipelineOutputs build(
+            DataStream<AggTradeEvent> trades,
+            DataStream<RuleDefinition> ruleChanges,
+            Duration allowedLateness,
+            Duration alertCooldown,
+            int baselineWarmupMinutes,
+            int baselineHistoryMinutes,
+            RuleSnapshotLoader fallbackLoader,
+            Integer pinnedRuleVersion,
+            boolean onnxEnabled,
+            String onnxModelPath,
+            Double onnxWarnThreshold,
+            Double onnxCriticalThreshold,
+            long mlRegimeCooldownMs) {
         SingleOutputStreamOperator<WindowMetric> windowMetrics = trades
                 .filter(event -> event != null && event.getSymbol() != null)
                 .name("filter-valid-trades")
@@ -199,13 +231,16 @@ public final class CryptoAnomalyPipeline {
                         onnxModelPath,
                         onnxWarnThreshold,
                         onnxCriticalThreshold,
-                        alertCooldown.toMillis()))
+                        alertCooldown.toMillis(),
+                        mlRegimeCooldownMs))
                 .name("onnx-isolation-forest-scoring");
 
         DataStream<SymbolFeatureSnapshot> featureSnapshots =
                 mlAnomalyScores.getSideOutput(OnnxAnomalyScoringFunction.ENRICHED_SNAPSHOT_TAG);
         DataStream<ThresholdAlert> mlAlerts =
                 mlAnomalyScores.getSideOutput(OnnxAnomalyScoringFunction.ML_ALERT_TAG);
+        DataStream<SymbolRegimeTransitionEvent> mlRegimeTransitions =
+                mlAnomalyScores.getSideOutput(OnnxAnomalyScoringFunction.ML_REGIME_TRANSITION_TAG);
 
         DataStream<ThresholdAlert> alerts = evaluatedAlerts
                 .union(mlAlerts)
@@ -219,7 +254,8 @@ public final class CryptoAnomalyPipeline {
                 lateTrades,
                 lateHealthEvents,
                 alerts,
-                mlAnomalyScores);
+                mlAnomalyScores,
+                mlRegimeTransitions);
     }
 
     public static DataStream<RuleDefinition> emptyRuleStream(DataStream<AggTradeEvent> trades) {

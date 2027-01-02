@@ -3,10 +3,16 @@ package com.crypto.monitor.flink.ml;
 import com.crypto.monitor.common.model.MlAnomalyScoreEvent;
 import com.crypto.monitor.common.model.RuleDefinition;
 import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
+import com.crypto.monitor.common.model.SymbolRegimeState;
+import com.crypto.monitor.common.model.SymbolRegimeTransitionEvent;
 import com.crypto.monitor.common.model.ThresholdAlert;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.Locale;
+import java.util.UUID;
 import org.apache.flink.api.common.functions.OpenContext;
+import org.apache.flink.api.common.state.ValueState;
+import org.apache.flink.api.common.state.ValueStateDescriptor;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.streaming.api.functions.KeyedProcessFunction;
 import org.apache.flink.util.Collector;
@@ -26,6 +32,7 @@ public class OnnxAnomalyScoringFunction
     private static final Logger LOG = LoggerFactory.getLogger(OnnxAnomalyScoringFunction.class);
     private static final int SCORE_SCALE = 6;
     private static final long ONE_MINUTE_MS = 60_000L;
+    private static final long DEFAULT_REGIME_COOLDOWN_MS = 120_000L;
 
     public static final OutputTag<ThresholdAlert> ML_ALERT_TAG =
             new OutputTag<>("ml-anomaly-alerts", TypeInformation.of(ThresholdAlert.class)) {
@@ -35,13 +42,19 @@ public class OnnxAnomalyScoringFunction
             new OutputTag<>("enriched-feature-snapshots", TypeInformation.of(SymbolFeatureSnapshot.class)) {
             };
 
+    public static final OutputTag<SymbolRegimeTransitionEvent> ML_REGIME_TRANSITION_TAG =
+            new OutputTag<>("ml-regime-transitions", TypeInformation.of(SymbolRegimeTransitionEvent.class)) {
+            };
+
     private final boolean onnxEnabled;
     private final String modelPath;
     private final Double warnThresholdOverride;
     private final Double criticalThresholdOverride;
     private final long alertCooldownMs;
+    private final long mlRegimeCooldownMs;
 
     private transient OnnxIsolationForestScorer scorer;
+    private transient ValueState<SymbolRegimeState> regimeState;
 
     public OnnxAnomalyScoringFunction(
             boolean onnxEnabled,
@@ -49,15 +62,28 @@ public class OnnxAnomalyScoringFunction
             Double warnThresholdOverride,
             Double criticalThresholdOverride,
             long alertCooldownMs) {
+        this(onnxEnabled, modelPath, warnThresholdOverride, criticalThresholdOverride, alertCooldownMs, DEFAULT_REGIME_COOLDOWN_MS);
+    }
+
+    public OnnxAnomalyScoringFunction(
+            boolean onnxEnabled,
+            String modelPath,
+            Double warnThresholdOverride,
+            Double criticalThresholdOverride,
+            long alertCooldownMs,
+            long mlRegimeCooldownMs) {
         this.onnxEnabled = onnxEnabled;
         this.modelPath = modelPath;
         this.warnThresholdOverride = warnThresholdOverride;
         this.criticalThresholdOverride = criticalThresholdOverride;
         this.alertCooldownMs = Math.max(0L, alertCooldownMs);
+        this.mlRegimeCooldownMs = Math.max(0L, mlRegimeCooldownMs);
     }
 
     @Override
     public void open(OpenContext openContext) throws Exception {
+        this.regimeState = getRuntimeContext().getState(
+                new ValueStateDescriptor<>("symbol-ml-regime", SymbolRegimeState.class));
         if (!onnxEnabled) {
             LOG.info("ONNX ML anomaly scoring is disabled (--onnx-enabled=false); passing snapshots through.");
             return;
@@ -68,12 +94,13 @@ public class OnnxAnomalyScoringFunction
                 criticalThresholdOverride);
         OnnxModelMetadata meta = scorer.getMetadata();
         LOG.info(
-                "Loaded ONNX Isolation Forest model={} version={} source={} warnThreshold={} criticalThreshold={}",
+                "Loaded ONNX Isolation Forest model={} version={} source={} warnThreshold={} criticalThreshold={} mlRegimeCooldownMs={}",
                 meta.getModelName(),
                 meta.getModelVersion(),
                 (modelPath == null || modelPath.isBlank()) ? "classpath" : modelPath,
                 scorer.getWarnThreshold(),
-                scorer.getCriticalThreshold());
+                scorer.getCriticalThreshold(),
+                mlRegimeCooldownMs);
     }
 
     @Override
@@ -143,6 +170,7 @@ public class OnnxAnomalyScoringFunction
         SymbolFeatureSnapshot enriched = snapshot.copy();
         enriched.setMlAnomalyScore(anomalyScoreBd);
         enriched.setMlModelVersion(meta.getModelVersion());
+        updateRegimeState(snapshot, enriched, result, meta, windowEnd, ctx);
         ctx.output(ENRICHED_SNAPSHOT_TAG, enriched);
 
         if (result.anomaly()) {
@@ -164,6 +192,113 @@ public class OnnxAnomalyScoringFunction
                     0L);
             ctx.output(ML_ALERT_TAG, alert);
         }
+    }
+
+    private void updateRegimeState(
+            SymbolFeatureSnapshot rawSnapshot,
+            SymbolFeatureSnapshot enriched,
+            OnnxIsolationForestScorer.ScoreResult result,
+            OnnxModelMetadata meta,
+            long windowEnd,
+            Context ctx) throws Exception {
+        SymbolRegimeState existing = regimeState.value();
+        SymbolRegimeState state = existing != null
+                ? existing
+                : new SymbolRegimeState(
+                        rawSnapshot.getSymbol(),
+                        SymbolRegimeState.NORMAL,
+                        0L,
+                        0L,
+                        0L,
+                        0.0d,
+                        "Normal baseline",
+                        meta.getModelVersion());
+
+        if (rawSnapshot.isContainsBackfilled() || windowEnd < state.getLastTransitionTime()) {
+            stampRegime(enriched, state, windowEnd);
+            return;
+        }
+
+        String observedRegime = SymbolRegimeState.normalize(result.severity());
+        int observedRank = SymbolRegimeState.rank(observedRegime);
+        String previousRegime = SymbolRegimeState.normalize(state.getRegime());
+        int currentRank = SymbolRegimeState.rank(previousRegime);
+        boolean dirty = (existing == null);
+
+        if (observedRank > currentRank) {
+            String escalateReason = String.format(
+                    Locale.ROOT,
+                    "ONNX score %.4f >= %s threshold %.4f",
+                    result.anomalyScore(),
+                    observedRegime.toLowerCase(Locale.ROOT),
+                    result.appliedThreshold());
+            state.setRegime(observedRegime);
+            state.setLastAnomalyTime(windowEnd);
+            state.setLastTransitionTime(windowEnd);
+            state.setCleanNormalSince(0L);
+            state.setLastAnomalyScore(result.anomalyScore());
+            state.setReason(escalateReason);
+            state.setModelVersion(meta.getModelVersion());
+            dirty = true;
+            emitTransition(ctx, rawSnapshot, previousRegime, observedRegime, result.anomalyScore(), meta, escalateReason, windowEnd);
+        } else if (observedRank > 0) {
+            if (windowEnd >= state.getLastAnomalyTime()) {
+                state.setLastAnomalyTime(windowEnd);
+            }
+            state.setCleanNormalSince(0L);
+            state.setLastAnomalyScore(result.anomalyScore());
+            state.setModelVersion(meta.getModelVersion());
+            dirty = true;
+        } else if (currentRank > 0 && windowEnd > state.getLastAnomalyTime()) {
+            if (state.getCleanNormalSince() <= 0L) {
+                state.setCleanNormalSince(windowEnd);
+                dirty = true;
+            }
+            if ((windowEnd - state.getCleanNormalSince()) >= mlRegimeCooldownMs) {
+                String recoveryReason = "Recovered after clean cooldown";
+                state.setRegime(SymbolRegimeState.NORMAL);
+                state.setLastTransitionTime(windowEnd);
+                state.setCleanNormalSince(0L);
+                state.setLastAnomalyScore(result.anomalyScore());
+                state.setReason(recoveryReason);
+                state.setModelVersion(meta.getModelVersion());
+                dirty = true;
+                emitTransition(ctx, rawSnapshot, previousRegime, SymbolRegimeState.NORMAL, result.anomalyScore(), meta, recoveryReason, windowEnd);
+            }
+        }
+
+        if (dirty) {
+            regimeState.update(state);
+        }
+        stampRegime(enriched, state, windowEnd);
+    }
+
+    private static void stampRegime(SymbolFeatureSnapshot enriched, SymbolRegimeState state, long fallbackTs) {
+        enriched.setMlRegime(SymbolRegimeState.normalize(state.getRegime()));
+        enriched.setMlRegimeReason(state.getReason());
+        enriched.setMlRegimeUpdatedAt(state.getLastTransitionTime() > 0L ? state.getLastTransitionTime() : fallbackTs);
+    }
+
+    private static void emitTransition(
+            Context ctx,
+            SymbolFeatureSnapshot snapshot,
+            String previousRegime,
+            String newRegime,
+            double anomalyScore,
+            OnnxModelMetadata meta,
+            String reason,
+            long eventTime) {
+        ctx.output(ML_REGIME_TRANSITION_TAG, new SymbolRegimeTransitionEvent(
+                UUID.randomUUID().toString(),
+                snapshot.getSymbol(),
+                previousRegime,
+                newRegime,
+                anomalyScore,
+                meta.getModelVersion(),
+                reason,
+                eventTime,
+                snapshot.getPriceChange1m(),
+                snapshot.getVolume1m()));
     }
 
     static boolean hasCompleteBaselineFeatures(SymbolFeatureSnapshot snapshot) {

@@ -5,6 +5,8 @@ import com.crypto.monitor.common.model.MlAnomalyScoreEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.RuleDefinition;
 import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
+import com.crypto.monitor.common.model.SymbolRegimeState;
+import com.crypto.monitor.common.model.SymbolRegimeTransitionEvent;
 import com.crypto.monitor.common.model.ThresholdAlert;
 import com.crypto.monitor.common.model.WindowMetric;
 import com.crypto.monitor.flink.alert.AlertLoggingSink;
@@ -18,6 +20,7 @@ import com.crypto.monitor.flink.rules.StaticRuleSnapshotLoader;
 import com.crypto.monitor.flink.serialization.AggTradeDeserializationSchema;
 import com.crypto.monitor.flink.serialization.RuleDefinitionDeserializationSchema;
 import com.crypto.monitor.flink.sink.InfluxDbMlAnomalySink;
+import com.crypto.monitor.flink.sink.InfluxDbMlRegimeSink;
 import com.crypto.monitor.flink.sink.InfluxDbPipelineHealthSink;
 import com.crypto.monitor.flink.sink.InfluxDbWindowMetricSink;
 import com.crypto.monitor.flink.sink.MySqlAlertSink;
@@ -68,6 +71,8 @@ public final class CryptoAnomalyMonitorJob {
         verifyPojoType(PipelineHealthEvent.class);
         verifyPojoType(AlertSuppressionState.class);
         verifyPojoType(MlAnomalyScoreEvent.class);
+        verifyPojoType(SymbolRegimeState.class);
+        verifyPojoType(SymbolRegimeTransitionEvent.class);
 
         OffsetsInitializer offsetsInitializer = resolveOffsetsInitializer(jobConfig.startingOffsets());
 
@@ -177,7 +182,8 @@ public final class CryptoAnomalyMonitorJob {
                 jobConfig.onnxEnabled(),
                 jobConfig.onnxModelPath(),
                 jobConfig.onnxWarnThreshold(),
-                jobConfig.onnxCriticalThreshold());
+                jobConfig.onnxCriticalThreshold(),
+                jobConfig.mlRegimeCooldownMs());
 
         if (jobConfig.influxEnabled()) {
             outputs.windowMetrics()
@@ -200,6 +206,16 @@ public final class CryptoAnomalyMonitorJob {
                                 jobConfig.influxBatchSize(),
                                 jobConfig.influxFlushMs()))
                         .name("influxdb-ml-anomaly-scores-sink");
+
+                outputs.mlRegimeTransitions()
+                        .sinkTo(new InfluxDbMlRegimeSink(
+                                jobConfig.influxUrl(),
+                                jobConfig.influxOrg(),
+                                jobConfig.influxBucket(),
+                                jobConfig.influxToken(),
+                                1,
+                                jobConfig.influxFlushMs()))
+                        .name("influxdb-ml-regime-transitions-sink");
             }
         }
 

@@ -59,7 +59,8 @@ public record JobConfig(
         boolean onnxEnabled,
         String onnxModelPath,
         Double onnxWarnThreshold,
-        Double onnxCriticalThreshold) implements Serializable {
+        Double onnxCriticalThreshold,
+        long mlRegimeCooldownMs) implements Serializable {
 
     public static JobConfig fromArgsAndEnv(String[] args) {
         String kafkaBootstrap = envOrDefault("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092");
@@ -127,6 +128,7 @@ public record JobConfig(
         Double onnxCriticalThreshold = (onnxCritEnv == null || onnxCritEnv.isBlank())
                 ? null
                 : Double.valueOf(onnxCritEnv.trim());
+        long mlRegimeCooldownMs = Long.parseLong(envOrDefault("ML_REGIME_COOLDOWN_MS", "120000"));
 
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
@@ -331,6 +333,10 @@ public record JobConfig(
                 onnxCriticalThreshold = Double.valueOf(arg.substring("--onnx-critical-threshold=".length()));
             } else if ("--onnx-critical-threshold".equals(arg) && i + 1 < args.length) {
                 onnxCriticalThreshold = Double.valueOf(args[++i]);
+            } else if (arg.startsWith("--ml-regime-cooldown-ms=")) {
+                mlRegimeCooldownMs = Long.parseLong(arg.substring("--ml-regime-cooldown-ms=".length()));
+            } else if ("--ml-regime-cooldown-ms".equals(arg) && i + 1 < args.length) {
+                mlRegimeCooldownMs = Long.parseLong(args[++i]);
             } else {
                 throw new IllegalArgumentException("Unknown or incomplete argument: " + arg);
             }
@@ -396,7 +402,8 @@ public record JobConfig(
                 onnxEnabled,
                 onnxModelPath,
                 onnxWarnThreshold,
-                onnxCriticalThreshold);
+                onnxCriticalThreshold,
+                mlRegimeCooldownMs);
     }
 
     private static String envOrDefault(String key, String defaultValue) {

@@ -65,6 +65,21 @@ public class RedisLatestStateSink implements Sink<SymbolFeatureSnapshot> {
                 else
                     redis.call('HDEL', key, 'ml_model_version')
                 end
+                if ARGV[13] ~= '' then
+                    redis.call('HSET', key, 'ml_regime', ARGV[13])
+                else
+                    redis.call('HDEL', key, 'ml_regime')
+                end
+                if ARGV[14] ~= '' then
+                    redis.call('HSET', key, 'ml_regime_reason', ARGV[14])
+                else
+                    redis.call('HDEL', key, 'ml_regime_reason')
+                end
+                if ARGV[15] ~= '' then
+                    redis.call('HSET', key, 'ml_regime_updated_at', ARGV[15])
+                else
+                    redis.call('HDEL', key, 'ml_regime_updated_at')
+                end
                 redis.call('EXPIRE', key, tonumber(ARGV[7]))
                 return 1
             end
@@ -247,7 +262,10 @@ public class RedisLatestStateSink implements Sink<SymbolFeatureSnapshot> {
                     plainOrEmpty(snapshot.getPriceChange15m()),
                     plainOrEmpty(snapshot.getVolumeBaselineMean()),
                     plainOrEmpty(snapshot.getMlAnomalyScore()),
-                    stringOrEmpty(snapshot.getMlModelVersion()));
+                    stringOrEmpty(snapshot.getMlModelVersion()),
+                    stringOrEmpty(snapshot.getMlRegime()),
+                    stringOrEmpty(snapshot.getMlRegimeReason()),
+                    snapshot.getMlRegimeUpdatedAt() > 0L ? Long.toString(snapshot.getMlRegimeUpdatedAt()) : "");
         }
 
         private Jedis ensureClient() {

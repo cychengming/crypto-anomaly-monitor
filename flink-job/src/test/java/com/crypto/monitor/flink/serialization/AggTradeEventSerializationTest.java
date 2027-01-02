@@ -7,6 +7,8 @@ import com.crypto.monitor.common.model.MlAnomalyScoreEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
 import com.crypto.monitor.common.model.RuleDefinition;
 import com.crypto.monitor.common.model.SymbolFeatureSnapshot;
+import com.crypto.monitor.common.model.SymbolRegimeState;
+import com.crypto.monitor.common.model.SymbolRegimeTransitionEvent;
 import com.crypto.monitor.common.model.ThresholdAlert;
 import com.crypto.monitor.common.model.WindowMetric;
 import com.crypto.monitor.common.risk.AccountRiskLimits;
@@ -152,7 +154,34 @@ class AggTradeEventSerializationTest {
         populatedSnapshot.setTradeCountBaselineMean(new BigDecimal("120.00000000"));
         populatedSnapshot.setMlAnomalyScore(new BigDecimal("0.012345"));
         populatedSnapshot.setMlModelVersion("v1");
+        populatedSnapshot.setMlRegime(SymbolRegimeState.WARN);
+        populatedSnapshot.setMlRegimeReason("ONNX score 0.0123 >= warn threshold");
+        populatedSnapshot.setMlRegimeUpdatedAt(1735100060000L);
         assertPojoRoundTrip(SymbolFeatureSnapshot.class, populatedSnapshot);
+
+        SymbolRegimeState regimeState = new SymbolRegimeState(
+                "BTCUSDT",
+                SymbolRegimeState.CRITICAL,
+                1735100060000L,
+                1735100060000L,
+                0L,
+                0.1425d,
+                "ONNX score 0.1425 >= critical threshold 0.0842",
+                "v1");
+        assertPojoRoundTrip(SymbolRegimeState.class, regimeState);
+
+        SymbolRegimeTransitionEvent transitionEvent = new SymbolRegimeTransitionEvent(
+                "trn-1",
+                "BTCUSDT",
+                SymbolRegimeState.WARN,
+                SymbolRegimeState.CRITICAL,
+                0.1425d,
+                "v1",
+                "ONNX score 0.1425 >= critical threshold 0.0842",
+                1735100060000L,
+                new BigDecimal("-0.04800000"),
+                new BigDecimal("300.0000"));
+        assertPojoRoundTrip(SymbolRegimeTransitionEvent.class, transitionEvent);
 
         MlAnomalyScoreEvent mlScore = new MlAnomalyScoreEvent(
                 "BTCUSDT",

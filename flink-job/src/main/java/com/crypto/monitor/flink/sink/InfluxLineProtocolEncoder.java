@@ -2,6 +2,8 @@ package com.crypto.monitor.flink.sink;
 
 import com.crypto.monitor.common.model.MlAnomalyScoreEvent;
 import com.crypto.monitor.common.model.PipelineHealthEvent;
+import com.crypto.monitor.common.model.SymbolRegimeState;
+import com.crypto.monitor.common.model.SymbolRegimeTransitionEvent;
 import com.crypto.monitor.common.model.WindowMetric;
 import com.crypto.monitor.common.risk.PortfolioRiskSnapshot;
 import java.math.BigDecimal;
@@ -91,6 +93,23 @@ public final class InfluxLineProtocolEncoder {
         appendDecimalField(sb, "high_low_spread", event.getHighLowSpread()).append(',');
         appendDecimalField(sb, "volume_ratio", event.getVolumeRatio()).append(',');
         appendDecimalField(sb, "trade_count_ratio", event.getTradeCountRatio());
+        sb.append(' ').append(event.getEventTime());
+        return sb.toString();
+    }
+
+    public static String encodeMlRegimeTransition(SymbolRegimeTransitionEvent event) {
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("ml_regime_transitions");
+        sb.append(",symbol=").append(escapeTagValue(event.getSymbol()));
+        sb.append(",model_version=").append(escapeTagValue(event.getModelVersion()));
+        sb.append(",previous_regime=").append(escapeTagValue(event.getPreviousRegime()));
+        sb.append(",new_regime=").append(escapeTagValue(event.getNewRegime()));
+        sb.append(' ');
+        sb.append("regime_rank=").append(SymbolRegimeState.rank(event.getNewRegime())).append("i,");
+        sb.append("anomaly_score=").append(event.getAnomalyScore()).append(',');
+        sb.append("is_recovery=").append(SymbolRegimeTransitionEvent.isRecoveryTransition(event)).append(',');
+        appendDecimalField(sb, "price_change_1m", event.getPriceChange1m()).append(',');
+        appendDecimalField(sb, "volume_1m", event.getVolume1m());
         sb.append(' ').append(event.getEventTime());
         return sb.toString();
     }

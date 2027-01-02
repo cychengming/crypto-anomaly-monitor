@@ -2,7 +2,7 @@
 
 Real-time cryptocurrency market anomaly monitoring system built with Java 21, Apache Kafka (KRaft), Apache Flink 2.x, InfluxDB 2.x, and Grafana.
 
-See [docs/design-report.md](docs/design-report.md) for the full architecture, state design, failure-handling analysis, and staged roadmap, [docs/stage5-benchmarks.md](docs/stage5-benchmarks.md) for Stage 5 multi-symbol & replay measurements, [docs/stage6-simulated-risk-design.md](docs/stage6-simulated-risk-design.md) for the optional Simulated Portfolio Risk extension, and [docs/gke-migration-plan.md](docs/gke-migration-plan.md) for the Hybrid GKE deployment plan.
+See [docs/design-report.md](docs/design-report.md) for the full architecture, state design, failure-handling analysis, and staged roadmap, [docs/stage5-benchmarks.md](docs/stage5-benchmarks.md) for Stage 5 multi-symbol & replay measurements, [docs/stage6-simulated-risk-design.md](docs/stage6-simulated-risk-design.md) for the optional Simulated Portfolio Risk extension, [docs/stage7-onnx-anomaly-design.md](docs/stage7-onnx-anomaly-design.md) for Stage 7 ONNX anomaly scoring, [docs/stage8-ml-risk-guard-design.md](docs/stage8-ml-risk-guard-design.md) for Stage 8 closed-loop ML risk guarding & alerting, and [docs/gke-migration-plan.md](docs/gke-migration-plan.md) for the Hybrid GKE deployment plan.
 
 ## Pinned Toolchain & Services (Stage 0)
 

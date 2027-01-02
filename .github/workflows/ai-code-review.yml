@@ -16,12 +16,13 @@ on:
         type: string
         required: true
       reasoning_effort:
-        description: "Optional override: auto, low, or high"
+        description: "Optional override: auto, none, low, or high"
         type: choice
         required: false
         default: "auto"
         options:
           - auto
+          - none
           - low
           - high
 
@@ -79,10 +80,10 @@ jobs:
           elif effort_var and effort_var != "auto":
               effort_override = effort_var
 
-          if effort_override and effort_override not in {"low", "high"}:
+          if effort_override and effort_override not in {"none", "low", "high"}:
               print(
                   f"::error::Unsupported reasoning_effort override: {effort_override!r} "
-                  "(expected 'auto', 'low', or 'high')."
+                  "(expected 'auto', 'none', 'low', or 'high')."
               )
               sys.exit(1)
 
@@ -176,17 +177,6 @@ jobs:
                   return True
               return False
 
-          def is_light_file(file_path):
-              lower = (file_path or "").strip().lower()
-              if not lower:
-                  return False
-              basename = Path(lower).name
-              if basename in LIGHT_EXCLUDED_BASENAMES:
-                  return False
-              if lower.startswith(".github/") or lower.startswith("infra/k8s/"):
-                  return False
-              return basename == ".gitignore" or any(lower.endswith(sfx) for sfx in LIGHT_SUFFIXES)
-
           def is_critical_runtime_file(file_path):
               lower = (file_path or "").strip().lower()
               if not lower:
@@ -199,6 +189,19 @@ jobs:
                   and "/tests/" not in lower
                   and not Path(lower).name.startswith("test_")
               )
+
+          def is_light_file(file_path):
+              lower = (file_path or "").strip().lower()
+              if not lower:
+                  return False
+              basename = Path(lower).name
+              if basename in LIGHT_EXCLUDED_BASENAMES:
+                  return False
+              if lower.startswith(".github/") or lower.startswith("infra/k8s/"):
+                  return False
+              if is_critical_runtime_file(lower):
+                  return False
+              return basename == ".gitignore" or any(lower.endswith(sfx) for sfx in LIGHT_SUFFIXES)
 
           def is_ultra_critical_file(file_path):
               lower = (file_path or "").strip().lower()
@@ -259,18 +262,30 @@ jobs:
               write_output("passed", "false")
               sys.exit(0)
 
-          if kept_files and all(is_light_file(p) for p in kept_files):
-              tier = "light"
-              auto_effort = "low"
-              auto_model = "deepseek-flash" if provider == "deepseek" else "gemini-2.5-pro"
-          elif any(is_ultra_critical_file(p) for p in kept_files) or critical_changed_lines > 100:
+          if any(is_ultra_critical_file(p) for p in kept_files) or critical_changed_lines > 100:
               tier = "deep"
-              auto_effort = "high"
-              auto_model = default_model
+              if provider == "deepseek":
+                  auto_model = "deepseek-v4-pro"
+                  auto_effort = "low"
+              else:
+                  auto_model = "gemini-2.5-pro"
+                  auto_effort = "high"
+          elif kept_files and all(is_light_file(p) for p in kept_files):
+              tier = "light"
+              if provider == "deepseek":
+                  auto_model = "deepseek-flash"
+                  auto_effort = "none"
+              else:
+                  auto_model = "gemini-2.5-flash"
+                  auto_effort = "low"
           else:
               tier = "standard"
-              auto_effort = "low"
-              auto_model = default_model
+              if provider == "deepseek":
+                  auto_model = "deepseek-flash"
+                  auto_effort = "low"
+              else:
+                  auto_model = "gemini-2.5-flash"
+                  auto_effort = "low"
 
           model = model_override or auto_model
           reasoning_effort = effort_override or auto_effort

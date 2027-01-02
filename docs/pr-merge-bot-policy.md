@@ -34,7 +34,7 @@ The bot inspects all files changed in `main...HEAD`. If **any** file matches a H
 2. **`SonarCloud Code Analysis`**: Quality Gate passed (`A` rating on New Code Security, Reliability, Maintainability).
 3. **`PR Test Integrity Audit` (`Audit test diff for assertion weakening`)**: Zero bare `@Disabled`, zero net `@Test` deletions (unless an explicit human-applied `allow-test-removal` label is present), and warnings on protected test invariants or assertion drops.
 4. **Conventional Commit PR Title**: Matches `^(feat|fix|perf|refactor|docs|test|ci|chore)(\([a-z0-9,-]+\))?!?: .+`.
-5. **Diff Size Cap**: `additions + deletions <= 800` and `changed_files <= 20`. Larger changes require human review.
+5. **Diff Size Cap**: `<= 800` non-test, non-lockfile changed lines (`*.lock`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and `*/src/test/**` excluded so thorough tests and lockfile bumps aren't penalized) and `<= 20` non-lockfile changed files. Larger changes require human review.
 6. **Independent `AI Code Review`**: Reviews the PR diff against [AGENTS.md](../AGENTS.md) invariants (strict Flink POJOs, `transient` operator resources, active-active Redis Lua/HA safety, path traversal, K8s guardrails) and requires `<!-- ai-code-review:pass:<head_sha> -->` (zero `BLOCKER` or `HIGH` findings).
 
 ---

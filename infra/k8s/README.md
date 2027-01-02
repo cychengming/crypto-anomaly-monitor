@@ -133,9 +133,9 @@ kubectl -n crypto-monitor delete pod -l component=taskmanager
 kubectl -n crypto-monitor delete pod kafka-0 --wait=false
 ```
 
-> **1-Broker -> 3-Broker Kafka Upgrade Note**: If upgrading an existing cluster that previously ran the old 1-broker `kafka-0`, wipe the old single-voter KRaft PVC once before applying `02-kafka.yaml` so all 3 brokers bootstrap the 3-voter quorum cleanly:
+> **Kafka `StatefulSet` Migration / StorageClass Note**: `StatefulSet.spec.volumeClaimTemplates` is immutable, and switching `storageClassName` (e.g., to `standard` `pd-standard` on our single-zone `asia-southeast1-a` cluster when `standard-rwo` hits `ZONE_RESOURCE_POOL_EXHAUSTED`) or upgrading from the old 1-broker `kafka-0` requires deleting the Kafka `StatefulSet` and its PVCs once before re-applying `02-kafka.yaml`:
 > ```bash
 > kubectl -n crypto-monitor delete job kafka-init --ignore-not-found
 > kubectl -n crypto-monitor delete statefulset kafka --ignore-not-found
-> kubectl -n crypto-monitor delete pvc kafka-data-kafka-0 --ignore-not-found
+> kubectl -n crypto-monitor delete pvc -l app=kafka --ignore-not-found
 > ```

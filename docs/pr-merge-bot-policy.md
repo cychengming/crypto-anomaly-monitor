@@ -35,7 +35,10 @@ The bot inspects all files changed in `main...HEAD`. If **any** file matches a H
 3. **`PR Test Integrity Audit` (`Audit test diff for assertion weakening`)**: Zero bare `@Disabled`, zero net `@Test` deletions (unless an explicit human-applied `allow-test-removal` label is present), and warnings on protected test invariants or assertion drops.
 4. **Conventional Commit PR Title**: Matches `^(feat|fix|perf|refactor|docs|test|ci|chore)(\([a-z0-9,-]+\))?!?: .+`.
 5. **Diff Size Cap**: `<= 800` non-test, non-lockfile changed lines (`*.lock`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, and `*/src/test/**` excluded so thorough tests and lockfile bumps aren't penalized) and `<= 20` non-lockfile changed files. Larger changes require human review.
-6. **Independent `AI Code Review`**: Reviews the PR diff against [AGENTS.md](../AGENTS.md) invariants (strict Flink POJOs, `transient` operator resources, active-active Redis Lua/HA safety, path traversal, K8s guardrails) and requires `<!-- ai-code-review:pass:<head_sha> -->` (zero `BLOCKER` or `HIGH` findings).
+6. **Independent `AI Code Review`**: Reviews the PR diff against [AGENTS.md](../AGENTS.md) invariants (strict Flink POJOs, `transient` operator resources, active-active Redis Lua/HA safety, path traversal, K8s guardrails) using automatic 3-tier routing (evaluating `deep` before `light`) and requires `<!-- ai-code-review:pass:<head_sha> -->` (zero `BLOCKER` or `HIGH` findings):
+   - **`light`** (`deepseek-flash` + `reasoning_effort: none`): Docs and non-critical JSON-only PRs (excluding critical runtime paths, `AGENTS.md`, `package.json`, `.github/**`, and `infra/k8s/**`).
+   - **`standard`** (`deepseek-flash` + `reasoning_effort: low`): Normal code, test, workflow, K8s manifest changes, `AGENTS.md`, or `<= 100`-line critical runtime diffs.
+   - **`deep`** (`deepseek-v4-pro` + `reasoning_effort: low`): Changes `> 100` diff lines in critical runtime paths (`flink-job/src/main/**`, `risk-gateway/src/main/**`, `collector/src/main/**`, `common/src/main/**`, `infra/mysql/**`, non-test `ml/*.py`) or any change to `RedisLuaOmsStateStore.java` or `PreTradeRiskEngine.java`.
 
 ---
 
@@ -56,7 +59,7 @@ The bot inspects all files changed in `main...HEAD`. If **any** file matches a H
 2. **Add Repository Secrets** (Settings → Secrets and variables → Actions):
    - `PR_MERGE_BOT_APP_ID` — Numeric App ID.
    - `PR_MERGE_BOT_PRIVATE_KEY` — Downloaded `.pem` private key.
-   - `DEEPSEEK_API_KEY` — API key for `.github/workflows/ai-code-review.yml` (defaults to `deepseek-v4-pro` with `reasoning_effort: high`).
+   - `DEEPSEEK_API_KEY` — API key for `.github/workflows/ai-code-review.yml` (auto-tiered: `deepseek-flash` / `none` for docs and non-critical JSON-only PRs, `deepseek-flash` / `low` for standard changes, and `deepseek-v4-pro` / `low` for >100-line critical runtime diffs or core risk-engine files; optionally override via repo variable `AI_REVIEW_EFFORT=none|low|high` or manual `workflow_dispatch` `reasoning_effort` input `auto|none|low|high`).
    - *(Optional Gemini switch)* Set repository variable `AI_REVIEW_PROVIDER=gemini`, add secret `GEMINI_API_KEY`, and optionally set `AI_REVIEW_MODEL=gemini-2.5-pro`.
 3. **Configure Branch Protection on `main`**:
    - Require a pull request before merging (`Required approvals: 1`, `Dismiss stale pull request approvals when new commits are pushed`).

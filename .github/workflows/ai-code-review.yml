@@ -15,6 +15,16 @@ on:
         description: "Pull Request number to review"
         type: string
         required: true
+      reasoning_effort:
+        description: "Optional override: auto, none, low, or high"
+        type: choice
+        required: false
+        default: "auto"
+        options:
+          - auto
+          - none
+          - low
+          - high
 
 permissions:
   contents: read
@@ -45,6 +55,8 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           AI_REVIEW_PROVIDER: ${{ vars.AI_REVIEW_PROVIDER || 'deepseek' }}
           AI_REVIEW_MODEL: ${{ vars.AI_REVIEW_MODEL }}
+          AI_REVIEW_EFFORT: ${{ vars.AI_REVIEW_EFFORT }}
+          EFFORT_INPUT: ${{ github.event.inputs.reasoning_effort }}
           REPO: ${{ github.repository }}
           PR_NUMBER_INPUT: ${{ github.event.inputs.pr_number }}
           PR_NUMBER_EVENT: ${{ github.event.pull_request.number }}
@@ -59,16 +71,31 @@ jobs:
 
           provider = (os.environ.get("AI_REVIEW_PROVIDER") or "deepseek").strip().lower()
           model_override = (os.environ.get("AI_REVIEW_MODEL") or "").strip()
+          effort_input = (os.environ.get("EFFORT_INPUT") or "").strip().lower()
+          effort_var = (os.environ.get("AI_REVIEW_EFFORT") or "").strip().lower()
+
+          effort_override = ""
+          if effort_input and effort_input != "auto":
+              effort_override = effort_input
+          elif effort_var and effort_var != "auto":
+              effort_override = effort_var
+
+          if effort_override and effort_override not in {"none", "low", "high"}:
+              print(
+                  f"::error::Unsupported reasoning_effort override: {effort_override!r} "
+                  "(expected 'auto', 'none', 'low', or 'high')."
+              )
+              sys.exit(1)
 
           if provider == "gemini":
               api_key = os.environ.get("GEMINI_API_KEY", "").strip()
               endpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-              model = model_override or "gemini-2.5-pro"
+              default_model = "gemini-2.5-pro"
               missing_secret = "GEMINI_API_KEY"
           elif provider == "deepseek":
               api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
               endpoint = "https://api.deepseek.com/chat/completions"
-              model = model_override or "deepseek-v4-pro"
+              default_model = "deepseek-v4-pro"
               missing_secret = "DEEPSEEK_API_KEY"
           else:
               print(f"::error::Unsupported AI_REVIEW_PROVIDER: {provider!r} (expected 'deepseek' or 'gemini').")
@@ -129,6 +156,16 @@ jobs:
 
           SKIP_SUFFIXES = (".lock", ".onnx", ".jar", ".png", ".svg", ".ico", ".jpg", ".jpeg", ".woff2")
           SKIP_BASENAMES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml"}
+          LIGHT_SUFFIXES = (".md", ".txt", ".rst", ".json")
+          LIGHT_EXCLUDED_BASENAMES = {"agents.md", "package.json"}
+          CRITICAL_PATH_PREFIXES = (
+              "flink-job/src/main/",
+              "risk-gateway/src/main/",
+              "collector/src/main/",
+              "common/src/main/",
+              "infra/mysql/",
+          )
+          ULTRA_CRITICAL_BASENAMES = {"redisluaomsstatestore.java", "pretraderiskengine.java"}
 
           def should_skip_file(file_path):
               lower = file_path.lower()
@@ -140,8 +177,51 @@ jobs:
                   return True
               return False
 
+          def is_critical_runtime_file(file_path):
+              lower = (file_path or "").strip().lower()
+              if not lower:
+                  return False
+              if any(lower.startswith(prefix) for prefix in CRITICAL_PATH_PREFIXES):
+                  return True
+              return (
+                  lower.startswith("ml/")
+                  and lower.endswith(".py")
+                  and "/tests/" not in lower
+                  and not Path(lower).name.startswith("test_")
+              )
+
+          def is_light_file(file_path):
+              lower = (file_path or "").strip().lower()
+              if not lower:
+                  return False
+              basename = Path(lower).name
+              if basename in LIGHT_EXCLUDED_BASENAMES:
+                  return False
+              if lower.startswith(".github/") or lower.startswith("infra/k8s/"):
+                  return False
+              if is_critical_runtime_file(lower):
+                  return False
+              return basename == ".gitignore" or any(lower.endswith(sfx) for sfx in LIGHT_SUFFIXES)
+
+          def is_ultra_critical_file(file_path):
+              lower = (file_path or "").strip().lower()
+              if not lower:
+                  return False
+              return Path(lower).name in ULTRA_CRITICAL_BASENAMES
+
+          def count_changed_lines(chunk):
+              count = 0
+              for line in chunk.splitlines():
+                  if line.startswith(("+++ ", "--- ")):
+                      continue
+                  if line.startswith(("+", "-")):
+                      count += 1
+              return count
+
           kept_chunks = []
+          kept_files = []
           skipped_files = []
+          critical_changed_lines = 0
           chunks = re.split(r"(?m)(?=^diff --git )", raw_diff)
           for chunk in chunks:
               if not chunk.strip():
@@ -153,14 +233,18 @@ jobs:
                   skipped_files.append(file_path)
                   continue
               kept_chunks.append(chunk)
+              kept_files.append(file_path)
+              if is_critical_runtime_file(file_path):
+                  critical_changed_lines += count_changed_lines(chunk)
 
           if not kept_chunks:
+              fallback_model = model_override or default_model
               omitted = ", ".join(skipped_files) if skipped_files else "none"
               report = "\n".join(
                   [
                       "<!-- ai-code-review -->",
                       f"<!-- ai-code-review:fail:{head_sha} -->",
-                      f"### AI Code Review (`{head_sha[:7]}` · `{provider}/{model}`)",
+                      f"### AI Code Review (`{head_sha[:7]}` · `{provider}/{fallback_model}`)",
                       "",
                       "No reviewable source diff remained after filtering binary/lockfile/generated artifacts "
                       f"(omitted: `{omitted}`). Failing closed so human review is required.",
@@ -177,6 +261,38 @@ jobs:
               write_output("should_comment", "true")
               write_output("passed", "false")
               sys.exit(0)
+
+          if any(is_ultra_critical_file(p) for p in kept_files) or critical_changed_lines > 100:
+              tier = "deep"
+              if provider == "deepseek":
+                  auto_model = "deepseek-v4-pro"
+                  auto_effort = "low"
+              else:
+                  auto_model = "gemini-2.5-pro"
+                  auto_effort = "high"
+          elif kept_files and all(is_light_file(p) for p in kept_files):
+              tier = "light"
+              if provider == "deepseek":
+                  auto_model = "deepseek-flash"
+                  auto_effort = "none"
+              else:
+                  auto_model = "gemini-2.5-flash"
+                  auto_effort = "low"
+          else:
+              tier = "standard"
+              if provider == "deepseek":
+                  auto_model = "deepseek-flash"
+                  auto_effort = "low"
+              else:
+                  auto_model = "gemini-2.5-flash"
+                  auto_effort = "low"
+
+          model = model_override or auto_model
+          reasoning_effort = effort_override or auto_effort
+          print(
+              f"Selected AI review tier={tier}, provider={provider}, model={model}, "
+              f"reasoning_effort={reasoning_effort}, critical_changed_lines={critical_changed_lines}"
+          )
 
           diff_text = "".join(kept_chunks)
           if skipped_files:
@@ -226,7 +342,7 @@ jobs:
           payload = json.dumps(
               {
                   "model": model,
-                  "reasoning_effort": "high",
+                  "reasoning_effort": reasoning_effort,
                   "messages": [
                       {"role": "system", "content": system_prompt},
                       {"role": "user", "content": user_prompt},
@@ -256,6 +372,26 @@ jobs:
           normalized_last = re.sub(r"[`*_'\"]+", "", lines[-1]).strip().upper() if lines else ""
           passed = re.fullmatch(r"VERDICT:\s*PASS(?:\s*\(.*\))?", normalized_last) is not None
 
+          usage = ai_resp.get("usage") or {}
+          prompt_tokens = usage.get("prompt_tokens")
+          completion_tokens = usage.get("completion_tokens")
+          completion_details = usage.get("completion_tokens_details") or {}
+          reasoning_tokens = completion_details.get("reasoning_tokens")
+
+          meta_parts = [f"Tier: `{tier}`", f"Effort: `{reasoning_effort}`"]
+          if prompt_tokens is not None and completion_tokens is not None:
+              token_str = f"Tokens: input `{prompt_tokens}`, output `{completion_tokens}`"
+              if reasoning_tokens is not None:
+                  token_str += f" (reasoning `{reasoning_tokens}`)"
+              meta_parts.append(token_str)
+          elif completion_tokens is not None:
+              token_str = f"Tokens: output `{completion_tokens}`"
+              if reasoning_tokens is not None:
+                  token_str += f" (reasoning `{reasoning_tokens}`)"
+              meta_parts.append(token_str)
+
+          meta_line = "_" + " · ".join(meta_parts) + "_"
+
           marker = "<!-- ai-code-review -->"
           pass_marker = f"<!-- ai-code-review:pass:{head_sha} -->" if passed else f"<!-- ai-code-review:fail:{head_sha} -->"
           report = "\n".join(
@@ -263,6 +399,7 @@ jobs:
                   marker,
                   pass_marker,
                   f"### AI Code Review (`{head_sha[:7]}` · `{provider}/{model}`)",
+                  meta_line,
                   "",
                   review_text,
               ]

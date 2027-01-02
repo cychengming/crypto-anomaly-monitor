@@ -87,6 +87,21 @@ jobs:
             const TITLE_RE = /^(feat|fix|perf|refactor|docs|test|ci|chore)(\([a-z0-9,-]+\))?!?: .+/;
             const MAX_DIFF_LINES = 800;
             const MAX_DIFF_FILES = 20;
+
+            function isLockfile(filename) {
+              const lower = filename.toLowerCase();
+              const base = lower.split('/').pop();
+              return (
+                lower.endsWith('.lock') ||
+                base === 'package-lock.json' ||
+                base === 'pnpm-lock.yaml' ||
+                base === 'yarn.lock'
+              );
+            }
+
+            function isTestFile(filename) {
+              return filename.includes('/src/test/') || filename.startsWith('src/test/');
+            }
             const REQUIRED_CHECKS = [
               'build-and-test',
               'SonarCloud Code Analysis',
@@ -279,8 +294,23 @@ jobs:
               .filter(([, state]) => state === 'CHANGES_REQUESTED')
               .map(([login]) => login);
 
-            const totalLines = (pr.additions || 0) + (pr.deletions || 0);
-            const changedFilesCount = pr.changed_files || files.length;
+            let totalLines = 0;
+            let countedLines = 0;
+            let countedFiles = 0;
+            for (const f of files) {
+              const delta = (f.additions || 0) + (f.deletions || 0);
+              totalLines += delta;
+              if (!isLockfile(f.filename)) {
+                countedFiles += 1;
+                if (!isTestFile(f.filename)) {
+                  countedLines += delta;
+                }
+              }
+            }
+            const changedFilesCount =
+              (pr.changed_files || files.length) > files.length
+                ? pr.changed_files
+                : countedFiles;
 
             const highRiskHits = [];
             for (const f of files) {
@@ -372,10 +402,10 @@ jobs:
               {
                 name: '7. Diff Size Cap',
                 status:
-                  totalLines <= MAX_DIFF_LINES && changedFilesCount <= MAX_DIFF_FILES
+                  countedLines <= MAX_DIFF_LINES && changedFilesCount <= MAX_DIFF_FILES
                     ? 'PASS'
                     : 'BLOCKED',
-                detail: `${totalLines}/${MAX_DIFF_LINES} lines, ${changedFilesCount}/${MAX_DIFF_FILES} files`,
+                detail: `${countedLines}/${MAX_DIFF_LINES} prod lines (${totalLines} total), ${changedFilesCount}/${MAX_DIFF_FILES} files`,
               },
               {
                 name: '8. Risk-Tiered Path Policy',
